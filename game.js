@@ -1,0 +1,794 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const data = BINDER_DATA;
+const scene = BinderScene;
+const source = CARD_SOURCE;
+const fmt = new Intl.NumberFormat();
+const saveKey = "pokemon-binder-challenge-v1";
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function loadProgress() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(saveKey));
+    return {
+      unlocked:Math.max(0,Math.min(data.shows.length-1,Number(saved?.unlocked)||0)),
+      owned:Array.isArray(saved?.owned)?saved.owned:[],
+      best:saved?.best&&typeof saved.best==="object"?saved.best:{},
+      live:Array.isArray(saved?.live)?saved.live:[],
+      sound:saved?.sound!==false
+    };
+  } catch {
+    return {unlocked:0,owned:[],best:{},live:[],sound:true};
+  }
+}
+const save=loadProgress();
+const builtIn=new Set(data.byId.keys());
+const savedLive=new Map();
+for(const card of save.live) {
+  if(card?.id && typeof card.name==="string" && typeof card.printing==="string" &&
+    Array.isArray(card.images) && card.images.length && card.images.every(url=>typeof url==="string"&&url.startsWith("https://assets.tcgdex.net/")) &&
+    !builtIn.has(card.id)) {
+    savedLive.set(card.id,card);
+    data.byId.set(card.id,card);
+  }
+}
+const owned=new Set(save.owned.filter(id=>data.byId.has(id)));
+let showIndex=0, route=null, run=null, mode="menu", isRaised=false;
+let ready=false, prepared=null, briefController=null, photoSaving=false;
+const lastChallenge=new Map();
+let installEvent=null, audio, frameTime=0, toastTimer=0, lastStep=0;
+let turnOffset=0, pitchOffset=0, followUntil=0, mouse=null, activePointer=null;
+
+function persist() {
+  save.owned=[...owned];
+  save.live=[...savedLive.values()];
+  try { localStorage.setItem(saveKey,JSON.stringify(save)); } catch {}
+}
+function show() { return data.shows[showIndex]; }
+function el(tag,text,className) {
+  const node=document.createElement(tag);
+  if(text!==undefined) node.textContent=text;
+  if(className) node.className=className;
+  return node;
+}
+function faceImage(card) {
+  const image=el("img");
+  const source=scene.cardFaces.get(card.id);
+  if(source) image.src=source;
+  image.alt=`${card.name}, ${card.printing}`;
+  image.draggable=false;
+  image.width=128;
+  image.height=180;
+  return image;
+}
+function playTone(kind) {
+  if(!save.sound || !window.AudioContext) return;
+  try {
+    audio ||= new AudioContext();
+    if(audio.state==="suspended") audio.resume().catch(()=>{});
+    const t=audio.currentTime;
+    const notes={pick:[523,783],start:[392,523,659],success:[523,659,783],end:[366,293]}[kind];
+    notes.forEach((note,index) => {
+      const osc=audio.createOscillator(), gain=audio.createGain(), when=t+index*.073;
+      osc.type="triangle";
+      osc.frequency.value=note;
+      gain.gain.setValueAtTime(.0001,when);
+      gain.gain.exponentialRampToValueAtTime(.10,when+.015);
+      gain.gain.exponentialRampToValueAtTime(.0001,when+.155);
+      osc.connect(gain);
+      gain.connect(audio.destination);
+      osc.start(when);
+      osc.stop(when+.16);
+    });
+  } catch {}
+}
+function playStep() {
+  if(!save.sound || audio?.state!=="running") return;
+  const now=audio.currentTime;
+  const tone=audio.createOscillator(), level=audio.createGain();
+  tone.type="sine";
+  tone.frequency.setValueAtTime(111,now);
+  tone.frequency.exponentialRampToValueAtTime(48,now+.085);
+  level.gain.setValueAtTime(.022,now);
+  level.gain.exponentialRampToValueAtTime(.0001,now+.093);
+  tone.connect(level);
+  level.connect(audio.destination);
+  tone.start(now);
+  tone.stop(now+.10);
+}
+function updateSound() {
+  $("soundBtn").textContent=save.sound?"Sound on":"Sound off";
+  $("soundBtn").setAttribute("aria-pressed",String(save.sound));
+}
+function renderMenu() {
+  const picked=show();
+  $("chapter").textContent=`${picked.name} · ${picked.place}`;
+  $("story").textContent=picked.story;
+  $("showTime").textContent=`${picked.seconds}s per stop`;
+  $("showStock").textContent=`${picked.vendors*2} booths · ${picked.count} cards per booth`;
+  $("startBtn").disabled=!ready;
+  $("collectionCount").textContent=owned.size;
+  $("showNav").replaceChildren(...data.shows.map((entry,index) => {
+    const button=el("button");
+    button.type="button";
+    button.disabled=index>save.unlocked || !ready;
+    if(index===showIndex) button.setAttribute("aria-current","true");
+    const label=el("span");
+    label.append(el("strong",entry.name),el("small",entry.focus));
+    button.append(label);
+    if(index>save.unlocked) button.append(el("span","Locked","show-lock"));
+    button.addEventListener("click",() => openMenu(index));
+    return button;
+  }));
+  updateSound();
+}
+function openMenu(index=showIndex) {
+  showIndex=index;
+  mode="menu";
+  run=null;
+  activePointer=null;
+  setBinder(false);
+  $("hud").hidden=true;
+  $("hoverCard").hidden=true;
+  $("results").hidden=true;
+  $("menu").hidden=false;
+  if(ready) {
+    route=scene.setShow(showIndex,prepared?.showIndex===showIndex?prepared.stock:[]);
+    Object.assign(scene.camera,{x:0,y:1.66,z:.48,yaw:.35,pitch:.16});
+    scene.draw();
+  }
+  renderMenu();
+}
+function startRun(plan) {
+  if(!ready || !plan || plan.showIndex!==showIndex) return;
+  route=scene.setShow(showIndex,plan.stock);
+  mode="run";
+  run={picks:Array(plan.challenge.slots).fill(null),newlyOwned:new Set(),elapsed:0,length:show().vendors*show().seconds,session:plan.challenge,gradeTarget:plan.gradeTarget,lastBooth:-1,pan:null};
+  Object.assign(scene.camera,{x:0,y:1.66,z:0,yaw:.45,pitch:.29});
+  lastStep=0;
+  turnOffset=0;
+  pitchOffset=0;
+  followUntil=0;
+  mouse=null;
+  activePointer=null;
+  $("menu").hidden=true;
+  $("results").hidden=true;
+  $("hud").hidden=false;
+  $("hudShow").textContent=show().name;
+  $("hudChallenge").textContent=run.session.name;
+  $("hudBrief").textContent=run.session.brief;
+  $("pickupToast").hidden=true;
+  $("sideCue").hidden=true;
+  $("binderName").textContent=run.session.name;
+  $("binderShow").textContent=show().name;
+  isRaised=false;
+  refreshSlots();
+  setBinder(true);
+  $("progress").value=0;
+  $("routeCount").textContent=`1 / ${show().vendors}`;
+  $("status").textContent=`Run started. ${run.session.brief}. ${run.session.slots} binder slots.`;
+  playTone("start");
+}
+function refreshSlots() {
+  const {session,picks}=run;
+  const label=`${picks.filter(Boolean).length} of ${session.slots} slots filled`;
+  $("slotCount").textContent=label;
+  $("binderSlots").textContent=label;
+  $("slotDots").replaceChildren(...picks.map(card=>el("i",undefined,card?"filled":"")));
+  if(isRaised) renderBook();
+  return label;
+}
+function renderBook() {
+  const count=run.session.slots;
+  const split=Math.ceil(count/2);
+  const pockets=Array.from({length:count},(_,i) => {
+    const pocket=el("div",undefined,"pocket");
+    if (run.picks[i]) {
+      const {face}=run.picks[i];
+      const button=el("button",undefined,"binder-card");
+      button.type="button";
+      button.title=`Discard ${face.name}`;
+      button.setAttribute("aria-label",`Discard ${face.name}, ${face.printing}, from slot ${i+1}`);
+      const remove=el("span","×","discard-mark");
+      remove.setAttribute("aria-hidden","true");
+      button.append(faceImage(face),remove);
+      button.addEventListener("click",()=>discard(i));
+      pocket.append(button);
+    } else {
+      pocket.append(el("span",String(i+1)));
+    }
+    return pocket;
+  });
+  $("leftPockets").style.setProperty("--pocket-cols",split);
+  $("rightPockets").style.setProperty("--pocket-cols",split);
+  $("leftPockets").replaceChildren(...pockets.slice(0,split));
+  $("rightPockets").replaceChildren(...pockets.slice(split));
+}
+function setBinder(raised) {
+  isRaised=raised;
+  $("binder").classList.toggle("raised",raised);
+  $("binder").inert=!raised;
+  $("binder").setAttribute("aria-hidden",String(!raised));
+  $("binderBtn").setAttribute("aria-expanded",String(raised));
+  $("hoverCard").hidden=true;
+  if(raised && run) renderBook();
+}
+function notifyPickup(message,slots) {
+  $("pickupToast").textContent=message;
+  $("pickupToast").hidden=false;
+  $("status").textContent=`${message}. ${slots}.`;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{$("pickupToast").hidden=true;},1000);
+}
+function pick(card) {
+  if(!card||card.taken) return;
+  const slot=run.picks.indexOf(null);
+  if(slot<0) return;
+  card.taken=true;
+  run.picks[slot]=card;
+  if(!owned.has(card.face.id)) run.newlyOwned.add(card.face.id);
+  owned.add(card.face.id);
+  if(!builtIn.has(card.face.id)) {
+    savedLive.set(card.face.id,card.face);
+    data.byId.set(card.face.id,card.face);
+  }
+  persist();
+  const slots=refreshSlots();
+  notifyPickup(`${card.face.name} · ${card.face.printing}`,slots);
+  if(!reducedMotion) {
+    $("flash").classList.remove("blink");
+    void $("flash").offsetWidth;
+    $("flash").classList.add("blink");
+  }
+  playTone("pick");
+}
+function discard(slot) {
+  if(mode!=="run"||!isRaised||$("pauseDialog").open) return;
+  const card=run.picks[slot];
+  if(!card) return;
+  run.picks[slot]=null;
+  card.taken=false;
+  const {id,name}=card.face;
+  if(run.newlyOwned.has(id)&&!run.picks.some(pick=>pick?.face.id===id)) {
+    owned.delete(id);
+    run.newlyOwned.delete(id);
+    if(savedLive.delete(id)) data.byId.delete(id);
+    persist();
+  }
+  const slots=refreshSlots();
+  notifyPickup(`Discarded ${name}`,slots);
+}
+function review() {
+  if(mode!=="run") return;
+  mode="results";
+  const {session,picks}=run;
+  const seen=new Set();
+  const verdicts=Array.from({length:session.slots},(_,i) => data.testPick(session,picks[i],seen));
+  const matching=verdicts.filter(item=>item.points).length;
+  const score=verdicts.reduce((total,item)=>total+item.points,0);
+  const complete=matching===session.slots;
+  const grade=data.letterGrade(matching,session.slots,score,run.gradeTarget);
+  const key=`${showIndex}/${session.id}`;
+  const best=Math.max(Number(save.best[key])||0,score);
+  const record=score>(Number(save.best[key])||0);
+  save.best[key]=best;
+  const advance=complete&&showIndex<data.shows.length-1;
+  const unlocked=advance&&showIndex===save.unlocked;
+  if(unlocked) save.unlocked++;
+  persist();
+  setBinder(false);
+  $("hud").hidden=true;
+  $("hoverCard").hidden=true;
+  $("results").hidden=false;
+  $("resultShow").textContent=`${show().name} · ${session.name}`;
+  $("resultsTitle").textContent=complete?"Binder complete":"Binder review";
+  $("resultSummary").textContent=`${matching} of ${session.slots} slots met the challenge.`;
+  $("grade").textContent=grade;
+  $("grade").dataset.letter=grade;
+  $("grade").setAttribute("aria-label",`Grade ${grade}`);
+  $("score").textContent=`${fmt.format(score)} points`;
+  $("resultGradeTarget").textContent=`A target · ${fmt.format(run.gradeTarget)} points`;
+  $("best").textContent=record?"New personal best":`Best ${fmt.format(best)}`;
+  $("unlock").textContent=unlocked?`${data.shows[showIndex+1].name} unlocked`:
+    complete&&showIndex===2?"Card show circuit complete":"";
+  $("nextBtn").hidden=!advance;
+  const rows=verdicts.map((verdict,i) => {
+    const box=el("article",undefined,"review-card"), item=picks[i];
+    if(item) {
+      const {face}=item;
+      box.append(faceImage(face),el("strong",face.name),el("small",face.printing),
+        el("small",`${face.types?.length?face.types.join(" / "):face.type} · ${face.printedRarity || data.rarityText[face.rarity]}`));
+
+    } else {
+      box.append(el("div",`Slot ${i+1}`,"review-empty"));
+    }
+    box.append(el("small",verdict.points?`${verdict.label} · +${verdict.points}`:verdict.label,
+      verdict.points?"verdict good":"verdict"));
+    if(verdict.vintage) box.append(el("small",`Includes +${verdict.vintage} vintage`,"vintage-score"));
+    return box;
+  });
+  $("reviews").replaceChildren(...rows);
+  $("status").textContent=`Grade ${grade}. ${matching} of ${session.slots} slots met the challenge. ${score} points.`;
+  $("retryBtn").focus({preventScroll:true});
+  playTone(complete?"success":"end");
+}
+function pause() {
+  if(mode!=="run"||$("pauseDialog").open) return;
+  activePointer=null;
+  $("hoverCard").hidden=true;
+  $("pauseDialog").returnValue="";
+  $("pauseDialog").showModal();
+}
+function clamp(x,min,max) { return Math.max(min,Math.min(max,x)); }
+function stationIndex() {
+  return Math.min(Math.floor(run.elapsed/show().seconds),route.stations.length-1);
+}
+function steer(direction) {
+  if(mode!=="run"||$("pauseDialog").open) return;
+  run.pan={station:stationIndex(),side:direction,at:performance.now()};
+  turnOffset=0;
+  pitchOffset=0;
+  followUntil=0;
+  mouse=null;
+}
+function hover(card) {
+  const label=$("hoverCard");
+  label.hidden=!card;
+  if(!card) return;
+  const {face}=card;
+  label.textContent=`${face.name} · ${face.printing}`;
+  label.style.left=`${clamp(mouse.x+13,6,innerWidth-label.offsetWidth-7)}px`;
+  label.style.top=`${clamp(mouse.y-40,5,innerHeight-39)}px`;
+}
+function tableYaw(booth,z) {
+  const follow=clamp(z+.68,booth.z-.70,booth.z+2.65);
+  return booth.side*Math.atan2(1.95,follow-z);
+}
+
+function aisleYaw(stations,index,z,side=0) {
+  const {primary,opposite}=stations[index];
+  const currentYaw=tableYaw(opposite.side===side?opposite:primary,z);
+  const next=stations[index+1]?.primary;
+  if(!next||side) return currentYaw;
+  const local=z-index*scene.aisle;
+  const t=clamp((local-(scene.aisle-1.3))/1.3,0,1);
+  return currentYaw+(tableYaw(next,z)-currentYaw)*t*t*(3-2*t);
+}
+
+function tick(time) {
+  const delta=(time-(frameTime||time))/1000;
+  const dt=Math.min(delta,.05);
+  frameTime=time;
+  requestAnimationFrame(tick);
+  if(mode!=="run"||$("pauseDialog").open) return;
+  run.elapsed+=Math.min(delta,.35);
+  const fraction=clamp(run.elapsed/run.length,0,1);
+  scene.camera.z=fraction*route.end;
+  const index=stationIndex();
+  const station=route.stations[index];
+  const side=run.pan?.station===index?run.pan.side:0;
+  const booth=side===station.opposite.side?station.opposite:station.primary;
+  if(booth.index!==run.lastBooth) {
+    run.lastBooth=booth.index;
+    $("routeCount").textContent=`${index+1} / ${route.stations.length}`;
+    $("sideCue").textContent=booth.side>0?`${booth.name}  ›`:`‹  ${booth.name}`;
+    $("turnL").setAttribute("aria-pressed",String(booth.side<0));
+    $("turnR").setAttribute("aria-pressed",String(booth.side>0));
+  }
+  const showCue=side&&time-run.pan.at<1500;
+  $("sideCue").hidden=!showCue&&scene.camera.z-index*scene.aisle>1.15;
+  $("progress").value=fraction;
+  if(time>followUntil&&!activePointer) {
+    turnOffset*=1-Math.min(dt*.9,1);
+    pitchOffset*=1-Math.min(dt*.85,1);
+  }
+  const yaw=clamp(aisleYaw(route.stations,index,scene.camera.z,side)+turnOffset,-2.15,2.15);
+  scene.camera.yaw+=(yaw-scene.camera.yaw)*Math.min(dt*(activePointer?22:side?11:8),1);
+  const stride=scene.camera.z/.76;
+  const step=Math.floor(stride);
+  const gait=stride*Math.PI;
+  const tilt=reducedMotion?0:Math.sin(gait*2)*.008;
+  scene.camera.pitch+=(.32+pitchOffset+tilt-scene.camera.pitch)*Math.min(dt*10,1);
+  scene.camera.y=1.66+(reducedMotion?0:Math.sin(gait*2)*.024);
+  scene.camera.x=reducedMotion?0:Math.sin(gait)*.025;
+  if(step>lastStep) {
+    lastStep=step;
+    playStep();
+  }
+  const canHover=mouse&&!activePointer&&!binderCovers(mouse.x,mouse.y)&&run.picks.includes(null);
+  const highlighted=canHover?scene.hit(mouse.x,mouse.y):null;
+  hover(highlighted);
+  scene.draw(highlighted,run.elapsed);
+  if(fraction>=1) review();
+}
+
+const course=$("course");
+function binderCovers(x,y) {
+  if(!isRaised) return false;
+  const box=document.querySelector(".book-cover").getBoundingClientRect();
+  return x>=box.left&&x<=box.right&&y>=box.top&&y<=box.bottom;
+}
+course.addEventListener("pointerdown",event => {
+  if(mode!=="run"||$("pauseDialog").open||event.button>0||activePointer) return;
+  const x=event.clientX,y=event.clientY;
+  const card=binderCovers(x,y)?null:scene.hit(x,y);
+  activePointer={id:event.pointerId,x,y,lastX:x,lastY:y,moved:false,card};
+  course.setPointerCapture(event.pointerId);
+});
+course.addEventListener("pointermove",event => {
+  const {clientX:x,clientY:y}=event;
+  if(event.pointerType==="mouse") mouse={x,y};
+  if(!activePointer||event.pointerId!==activePointer.id) return;
+  const distance=Math.hypot(x-activePointer.x,y-activePointer.y);
+  if(distance>5||activePointer.moved) {
+    turnOffset=clamp(turnOffset+(activePointer.lastX-x)*.007,-2.15,2.15);
+    pitchOffset=clamp(pitchOffset+(y-activePointer.lastY)*.004,-.52,.56);
+    activePointer.moved=true;
+    followUntil=performance.now()+2000;
+  }
+  activePointer.lastX=x;
+  activePointer.lastY=y;
+});
+course.addEventListener("pointerup",event => {
+  if(!activePointer||event.pointerId!==activePointer.id) return;
+  const {moved,card}=activePointer;
+  activePointer=null;
+  if(!moved&&mode==="run"&&!$("pauseDialog").open) pick(card);
+});
+course.addEventListener("pointercancel",event => { if(activePointer?.id===event.pointerId) activePointer=null; });
+course.addEventListener("pointerleave",() => { mouse=null; });
+document.addEventListener("keydown",event => {
+  if(mode!=="run"||$("pauseDialog").open) return;
+  if(["ArrowLeft","ArrowRight","KeyB","Escape","KeyP"].includes(event.code)) event.preventDefault();
+  if(["ArrowLeft","ArrowRight"].includes(event.code)&&!event.repeat) {
+    steer(event.code==="ArrowLeft"?-1:1);
+  } else if(event.code==="KeyB"&&!event.repeat) {
+    setBinder(!isRaised);
+  } else if(["Escape","KeyP"].includes(event.code)&&!event.repeat) {
+    pause();
+  }
+});
+document.addEventListener("visibilitychange",() => { if(document.hidden&&mode==="run") pause(); });
+window.addEventListener("resize",() => { if(ready&&mode!=="run") scene.draw(); });
+$("startBtn").addEventListener("click",()=>openBrief());
+$("binderBtn").addEventListener("click",() => setBinder(!isRaised));
+$("turnL").addEventListener("click",() => steer(-1));
+$("turnR").addEventListener("click",() => steer(1));
+$("pauseBtn").addEventListener("click",pause);
+$("pauseDialog").addEventListener("close",() => {
+  if($("pauseDialog").returnValue==="quit") review();
+});
+$("retryBtn").addEventListener("click",()=>openBrief(true));
+$("resultMenuBtn").addEventListener("click",() => openMenu());
+$("nextBtn").addEventListener("click",() => openMenu(showIndex+1));
+$("soundBtn").addEventListener("click",() => {
+  save.sound=!save.sound;
+  persist();
+  updateSound();
+  if(save.sound) playTone("pick");
+});
+function renderCollection() {
+  const cards=[...owned].map(id=>data.byId.get(id)).filter(Boolean);
+  cards.sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+  $("collectionSummary").textContent=cards.length?`${cards.length} unique printings from your runs.`:"Cards you grab on any run show up here.";
+  const missing=[];
+  $("collectionGrid").replaceChildren(...cards.map(card => {
+    const tile=el("article",undefined,"collection-card"), image=faceImage(card);
+    image.loading="lazy";
+    if(!image.getAttribute("src")) missing.push([card,image]);
+    tile.append(image,el("strong",card.name),el("small",card.printing));
+    return tile;
+  }));
+  let index=0;
+  async function fillMissing() {
+    while($("collectionDialog").open&&index<missing.length) {
+      const [card,image]=missing[index++];
+      if(!image.isConnected) continue;
+      const entry=await source.decodeScan(card);
+      if(!entry) continue;
+      scene.rememberScan(card,entry.blob);
+      entry.bitmap.close();
+      if(image.isConnected) image.src=scene.cardFaces.get(card.id);
+    }
+  }
+  for(let i=0;i<Math.min(6,missing.length);i++) fillMissing().catch(()=>{});
+}
+function renderArtTargets() {
+  const cards=[...data.byId.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+  $("artTarget").replaceChildren(...cards.map(card => {
+    const option=el("option",`${card.name} · ${card.printing}`);
+    option.value=card.id;
+    return option;
+  }));
+}
+$("collectionBtn").addEventListener("click",() => {
+  renderArtTargets();
+  $("collectionDialog").showModal();
+  renderCollection();
+});
+$("closeCollection").addEventListener("click",() => $("collectionDialog").close());
+
+function openPhotoDB() {
+  return new Promise((resolve,reject) => {
+    const request=indexedDB.open("pokemon-binder-challenge-card-art",1);
+    request.onupgradeneeded=() => request.result.createObjectStore("faces");
+    request.onsuccess=() => resolve(request.result);
+    request.onerror=() => reject(request.error);
+  });
+}
+async function loadPhotos() {
+  const db=await openPhotoDB();
+  try {
+    const items=await new Promise((resolve,reject) => {
+      const rows=[];
+      const request=db.transaction("faces","readonly").objectStore("faces").openCursor();
+      request.onsuccess=() => {
+        const cursor=request.result;
+        if(!cursor) return resolve(rows);
+        rows.push([cursor.primaryKey,cursor.value]);
+        cursor.continue();
+      };
+      request.onerror=() => reject(request.error);
+    });
+    for(const [id,blob] of items) {
+      const card=data.byId.get(id);
+      if(!card) continue;
+      try {
+        const bitmap=await createImageBitmap(blob);
+        source.setPhoto(id,blob);
+        scene.rememberScan(card,blob);
+        bitmap.close();
+      } catch {}
+
+    }
+    if(mode==="menu") scene.draw();
+    if($("collectionDialog").open) renderCollection();
+  } finally {
+    db.close();
+  }
+}
+$("artPicker").addEventListener("change",async event => {
+  const input=event.currentTarget,file=input.files[0],card=data.byId.get($("artTarget").value);
+  if(!file||!ready||!card||photoSaving) return;
+  photoSaving=true;
+  input.disabled=true;
+  const status=$("artStatus");
+  status.textContent="";
+  let db,bitmap;
+  try {
+    bitmap=await createImageBitmap(file);
+    const crop=scene.addPhoto(card,bitmap);
+    const blob=await new Promise(resolve => crop.toBlob(resolve,"image/jpeg",.91));
+    db=await openPhotoDB();
+    await new Promise((resolve,reject) => {
+      const tx=db.transaction("faces","readwrite");
+      tx.objectStore("faces").put(blob,card.id);
+      tx.oncomplete=resolve;
+      tx.onerror=()=>reject(tx.error);
+      tx.onabort=()=>reject(tx.error);
+    });
+    source.setPhoto(card.id,blob);
+    status.textContent="Photo saved for this printing.";
+    if(mode==="menu") scene.draw();
+    renderCollection();
+  } catch {
+    status.textContent="The photo couldn’t be saved. Try a supported image file.";
+  } finally {
+    bitmap?.close();
+    db?.close();
+    photoSaving=false;
+    input.disabled=false;
+    input.value="";
+  }
+});
+function renderBriefTips(cards) {
+  $("briefTips").hidden=cards.length===0;
+  $("briefCards").style.setProperty("--brief-columns",Math.max(1,cards.length));
+  $("briefCards").replaceChildren(...cards.map(card=>{
+    const tile=el("div",undefined,"brief-pick");
+    const art=scene.cardFaces.has(card.id)?faceImage(card):el("div",undefined,"card-loading");
+    tile.append(art,el("strong",card.name),el("small",card.printing),el("span",`+${data.cardPoints(card)} points`));
+    return tile;
+  }));
+}
+function successfulBrief(plan) {
+  $("briefStart").disabled=false;
+  $("briefProgress").value=1;
+  $("briefStatus").textContent=plan.message;
+  if(plan.challenge.kind==="name") {
+    const copies=plan.stock.flat().filter(card=>data.fits(plan.challenge,card)).length;
+    $("briefGoal").textContent=`${plan.challenge.brief}. ${copies} matching cards on the floor.`;
+  }
+  $("briefGrade").textContent=`Fill the binder and score ${fmt.format(plan.gradeTarget)} points to earn an A.`;
+  $("briefGrade").hidden=false;
+  renderBriefTips(plan.favorites);
+}
+function openBrief(retry=false) {
+  if(!ready||$("briefDialog").open) return;
+  const showChallenges=show().challenges;
+  const options=showChallenges.filter(item=>item.id!==lastChallenge.get(showIndex));
+  const isRetry=retry&&prepared?.showIndex===showIndex;
+  const challenge=isRetry?prepared.challenge:options[Math.floor(Math.random()*options.length)];
+  if(!isRetry) lastChallenge.set(showIndex,challenge.id);
+  $("briefShow").textContent=show().name;
+  $("briefTitle").textContent=challenge.name;
+  $("briefIcon").textContent=challenge.icon;
+  $("briefIcon").style.setProperty("--brief-color",challenge.color);
+  const availability=showIndex>0?` ${challenge.stock} matching cards on the floor.`:"";
+  $("briefGoal").textContent=`${challenge.brief}.${availability}`;
+  $("briefGrade").hidden=true;
+  $("briefStart").disabled=true;
+  $("briefProgress").removeAttribute("value");
+  $("briefStatus").textContent="Opening the Pokémon TCG catalog…";
+  renderBriefTips(data.featured(challenge));
+  $("briefDialog").returnValue="";
+  $("briefDialog").showModal();
+  if(isRetry) {
+    successfulBrief(prepared);
+    return;
+  }
+  briefController?.abort();
+  const controller=new AbortController();
+  briefController=controller;
+  prepareRun(showIndex,challenge,controller.signal).catch(()=>{
+    if(controller.signal.aborted) return;
+    $("briefProgress").value=0;
+    $("briefStatus").textContent="The card scans couldn’t finish loading. Go back and try again.";
+  });
+}
+$("briefBack").addEventListener("click",()=>{
+  briefController?.abort();
+  $("briefDialog").close("back");
+});
+$("briefDialog").addEventListener("cancel",()=>briefController?.abort());
+$("briefStart").addEventListener("click",()=>{
+  if(!prepared||$("briefStart").disabled) return;
+  $("briefDialog").close("walk");
+  startRun(prepared);
+});
+
+function sampledPool(cards,index,challenge,favorites,limit,random) {
+  const shuffled=data.shuffle(cards,random);
+  const included=new Map();
+  function add(card) { if(card&&included.size<limit&&!included.has(card.id)) included.set(card.id,card); }
+  for(const card of data.selectTargets(shuffled,challenge,favorites)) add(card);
+  const reserve=data.shows[index].challenges.filter(item=>item!==challenge);
+  for(const target of reserve) {
+    const matches=shuffled.filter(card=>!data.fits(challenge,card)&&data.fits(target,card));
+    for(const card of matches.slice(0,target.slots+4)) {
+      if(included.size>=limit) break;
+      add(card);
+    }
+  }
+  for(const card of shuffled) {
+    if(included.size>=limit) break;
+    if(!data.fits(challenge,card)) add(card);
+  }
+  return [...included.values()];
+}
+
+async function prepareRun(index,challenge,signal) {
+  const {cards:catalog,live}=await source.catalog();
+  if(signal.aborted) return;
+  const seed=Math.floor(Math.random()*2**32);
+  const random=data.rng(seed);
+  const favorites=data.featured(challenge);
+  const favoriteIds=new Set(favorites.map(card=>card.id));
+  const cachedOnly=navigator.onLine===false;
+  const total=[120,160,208][index];
+  const eligible=new Map(catalog.map(card=>[card.id,card]));
+  for(const card of [...favorites,...data.cards]) {
+    if(!eligible.has(card.id)) eligible.set(card.id,card);
+  }
+  let candidates=[...eligible.values()];
+  if(cachedOnly) candidates=await source.cachedCards(candidates);
+  if(signal.aborted) return;
+  const attempted=new Set();
+  const entries=new Map();
+  try {
+    async function load(cards) {
+      const batch=cards.filter(card=>!attempted.has(card.id));
+      let cursor=0,done=0;
+      const expected=entries.size+batch.length;
+      $("briefProgress").value=expected ? entries.size/expected : 0;
+      $("briefStatus").textContent=`Loading card scans · ${entries.size}/${expected}`;
+      async function worker() {
+        while(cursor<batch.length&&!signal.aborted) {
+          const card=batch[cursor++];
+          attempted.add(card.id);
+          const entry=await source.decodeScan(card,{signal,cacheOnly:cachedOnly});
+          if(entry) entries.set(card.id,entry);
+          if(signal.aborted) return;
+          if(entry&&favoriteIds.has(card.id)) {
+            scene.rememberScan(card,entry.blob);
+            renderBriefTips(favorites);
+          }
+          done++;
+          if(done%3===0||done===batch.length) {
+            $("briefProgress").value=expected ? (expected-batch.length+done)/expected : 0;
+            $("briefStatus").textContent=`Loading card scans · ${entries.size}/${expected}`;
+          }
+        }
+      }
+      await Promise.all(Array.from({length:Math.min(18,batch.length)},worker));
+    }
+    function enough() {
+      const available=[...entries.values()].map(entry=>entry.card);
+      const minimumMatches=cachedOnly?challenge.slots+1:challenge.stock;
+      const minScans=cachedOnly?48:data.shows[index].count+(challenge.kind==="name"?challenge.stock:0);
+      return available.length>=minScans&&available.filter(card=>data.fits(challenge,card)).length>=minimumMatches;
+    }
+    const planned=sampledPool(candidates,index,challenge,favorites,total,random);
+    await load(planned);
+    if(!signal.aborted&&!enough()&&!cachedOnly) {
+      const backup=data.cards.filter(card=>!attempted.has(card.id));
+      const room=Math.min(total-entries.size,56);
+      await load(sampledPool(backup,index,challenge,favorites,room,random));
+    }
+    if(signal.aborted) return;
+    if(!enough()) {
+      $("briefProgress").value=0;
+      $("briefStatus").textContent="There aren’t enough card scans to fill this show. Connect to the internet, then try again.";
+      return;
+    }
+    const order=new Map(planned.map((card,i)=>[card.id,i]));
+    const loaded=[...entries.values()].sort((a,b)=>(order.get(a.card.id)??Infinity)-(order.get(b.card.id)??Infinity));
+    const available=loaded.map(entry=>entry.card);
+    const featured=favorites.filter(card=>entries.has(card.id));
+    const stock=data.makeStock(index,available,challenge,featured,seed);
+    scene.useArt(loaded);
+    prepared={showIndex:index,challenge,favorites:featured,stock,gradeTarget:data.gradeTarget(challenge,stock),message:cachedOnly?`Ready with ${available.length} saved printings.`:
+      `Ready · ${available.length} distinct printings from the ${live?"TCGdex":"built-in"} catalog.`};
+    if(mode==="menu") {
+      route=scene.setShow(index,stock);
+      scene.draw();
+    }
+    successfulBrief(prepared);
+  } finally {
+    for(const {bitmap} of entries.values()) bitmap.close();
+  }
+}
+async function loadBackdropArt() {
+  const ids=["sv03.5-199","sv03.5-200","sv03.5-166","sv08-238","sv03.5-193","swsh7-51",
+    "sv02-203","sv03.5-170","swsh10.5-086","sv02-258","base1-63","xy12-52"];
+  const cards=ids.map(id=>data.byId.get(id)).filter(Boolean);
+  const decoded=await Promise.allSettled(cards.map(card=>source.decodeScan(card,{cacheOnly:navigator.onLine===false})));
+  const pictures=decoded.flatMap(result=>result.status==="fulfilled"&&result.value?[result.value.bitmap]:[]);
+  try {
+    scene.decorateBanners(pictures);
+    if(mode!=="run") scene.draw();
+  } finally {
+    for(const picture of pictures) picture.close();
+  }
+}
+window.addEventListener("beforeinstallprompt",event => {
+  event.preventDefault();
+  installEvent=event;
+  $("installBtn").hidden=false;
+});
+$("installBtn").addEventListener("click",async () => {
+  const event=installEvent;
+  if(!event) return;
+  installEvent=null;
+  $("installBtn").hidden=true;
+  try { await event.prompt(); } catch {}
+});
+window.addEventListener("appinstalled",() => {
+  installEvent=null;
+  $("installBtn").hidden=true;
+});
+if("serviceWorker" in navigator && ["http:","https:"].includes(location.protocol)) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
+try {
+  ready=scene.init(course);
+} catch(error) {
+  console.error(error);
+}
+if(!ready) $("error").hidden=false;
+openMenu(0);
+if(ready) {
+  loadPhotos().catch(()=>{});
+  loadBackdropArt().catch(()=>{});
+}
+requestAnimationFrame(tick);
