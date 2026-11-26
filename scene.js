@@ -7,9 +7,7 @@ const BinderScene = (() => {
   const exitLight=[1,.974,.875];
   const camera = {x:0,y:1.66,z:0,yaw:0,pitch:.21};
   const cardFaces = new Map();
-  const boothsBranding=BINDER_DATA.shows.flatMap(show=>show.names.flatMap((name,i)=>[
-    {name,color:show.colors[i]}, {name:show.altNames[i],color:show.colors[(i+2)%show.colors.length]}
-  ]));
+  const boothsBranding=BINDER_DATA.shows.flatMap((_,i)=>BINDER_DATA.vendorLayout(i));
   const bannerSlots=new Map();
   let illustrated=false;
   const artSlots=new Map();
@@ -538,7 +536,7 @@ const BinderScene = (() => {
     return boothCards;
   }
 
-  function setShow(index,stock=[]) {
+  function setShow(index,stock=[],vendorOrder=BINDER_DATA.vendorLayout(index)) {
     const show=BINDER_DATA.shows[index];
     const out=[],textured=[];
     booths=[];
@@ -549,8 +547,8 @@ const BinderScene = (() => {
     const stations=[];
     for(let i=0;i<show.vendors;i++) {
       const z=5+i*aisle, side=i%2===0?1:-1;
-      const entry={z,side,index:2*i,name:show.names[i],color:show.colors[i]};
-      const opposite={z,side:-side,index:2*i+1,name:show.altNames[i],color:show.colors[(i+2)%show.colors.length]};
+      const entry={...vendorOrder[2*i],z,side,index:2*i};
+      const opposite={...vendorOrder[2*i+1],z,side:-side,index:2*i+1};
       for(const booth of [entry,opposite]) {
         booth.cards=table(out,textured,booth,index,stock[booth.index]||[]);
         booths.push(booth);
@@ -590,8 +588,11 @@ const BinderScene = (() => {
 
   function visibleCardGeometry(highlight) {
     const geometry=[];
+    const forward=Math.cos(camera.yaw),across=Math.sin(camera.yaw);
     for(const booth of booths) {
-      if(booth.z<camera.z-7 || booth.z>camera.z+37) continue;
+      const distance=booth.z-camera.z;
+      const depth=(booth.side*1.9-camera.x)*across+distance*forward;
+      if(Math.abs(distance)>37||depth<-4.2) continue;
       for(const card of booth.cards) {
         if(card.taken) continue;
         const selected=highlight===card;
@@ -760,7 +761,7 @@ const BinderScene = (() => {
     const dx=x*cy+depth*sy,dy=y*cp-sp,dz=depth*cy-x*sy;
     let result=null, best=16;
     for(const {cards,z} of booths) {
-      if(z<camera.z-7||z>camera.z+18) continue;
+      if(Math.abs(z-camera.z)>18) continue;
       for(const card of cards) {
         if(card.taken) continue;
         const slope=(card.y2-card.y1)/(card.x2-card.x1);

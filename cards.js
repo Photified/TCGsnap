@@ -66,13 +66,18 @@ const BINDER_DATA = (() => {
         {id:"charizard-hunt",name:"Charizard Hunt",brief:"Four distinct Charizard printings",kind:"name",target:"Charizard",slots:4,stock:8,icon:"✹",color:"#ff9b7a"}
       ]}
   ];
+  const modernIllustrations="Modern IR & SIR";
   const vendorSpecialties={
-    "Kanto Corner":"Vintage", "Trade Table":"Promos", "Foil House":"Full Arts",
+    "Kanto Corner":"Vintage", "Trade Table":"Promos", "Foil House":"Full Arts", "Rare & Ready":modernIllustrations,
     "Holo Exchange":"Vintage", "Night Market":"Vintage", "Prism Cards":"Full Arts", "Lobby Trades":"Promos",
+    "Rare Supply":modernIllustrations,
     "Silver Cases":"Vintage", "Archive Singles":"Vintage", "Full Art House":"Full Arts", "Prize Corner":"Promos",
-    "Crystal Cards":"Full Arts"
+    "Crystal Cards":"Full Arts", "Arcade Cards":modernIllustrations, "The Vault":modernIllustrations
   };
   const specialties={
+    [modernIllustrations](card) {
+      return sirBonus(card)>0||/^illustration(?:[\s-]+rare)?$/i.test(card.printedRarity?.trim());
+    },
     Vintage(card) {
       const year=releaseYear(card);
       return year>0&&year<=2016;
@@ -87,6 +92,16 @@ const BINDER_DATA = (() => {
       return /\bpromo\b/i.test(card.printedRarity) || /\bpromos?\b/i.test(card.set);
     }
   };
+
+  function specialtyStock(cards,label,count) {
+    const options=cards.filter(specialties[label]);
+    if(label!==modernIllustrations) return options.slice(0,count);
+    const featuredCount=Math.ceil(count/3);
+    const sirs=options.filter(card=>sirBonus(card)).slice(0,featuredCount);
+    const irs=options.filter(card=>!sirBonus(card)).slice(0,Math.min(featuredCount,count-sirs.length));
+    const remaining=options.filter(card=>!sirs.includes(card)&&!irs.includes(card));
+    return [...sirs,...irs,...remaining.slice(0,count-sirs.length-irs.length)];
+  }
   function rng(seed) {
     return () => {
       seed = (Math.imul(1664525,seed) + 1013904223) >>> 0;
@@ -107,6 +122,14 @@ const BINDER_DATA = (() => {
       [order[i],order[index]]=[order[index],order[i]];
     }
     return order;
+  }
+
+  function vendorLayout(showIndex,seed) {
+    const {names,altNames,colors}=shows[showIndex];
+    const vendors=names.flatMap((name,i)=>[
+      {name,color:colors[i]}, {name:altNames[i],color:colors[(i+2)%colors.length]}
+    ]);
+    return seed===undefined?vendors:shuffle(vendors,rng(seed^0x426f6f74));
   }
 
   function fits(challenge,card) {
@@ -143,8 +166,8 @@ const BINDER_DATA = (() => {
     return [...planned.values()];
   }
 
-  function makeStock(showIndex,pool,challenge,favorites,seed) {
-    const {vendors,count,names,altNames}=shows[showIndex];
+  function makeStock(showIndex,pool,challenge,favorites,seed,vendorOrder=vendorLayout(showIndex,seed)) {
+    const {vendors,count}=shows[showIndex];
     const random=rng(seed);
     const booths=Array.from({length:vendors*2},()=>Array(count).fill(null));
     const targets=selectTargets(shuffle(pool,random),challenge,favorites);
@@ -174,12 +197,12 @@ const BINDER_DATA = (() => {
       return (a,b)=>nearby(a)-nearby(b) || (visits.get(a.id)||0)-(visits.get(b.id)||0);
     }
     for(const [i,booth] of booths.entries()) {
-      const specialty=vendorSpecialties[(i%2===0?names:altNames)[Math.floor(i/2)]];
+      const specialty=vendorSpecialties[vendorOrder[i].name];
       if(!specialty) continue;
       const present=boothIds[i],opposite=boothIds[i^1];
       const frontSlots=shuffle(booth.slice(0,12).flatMap((card,index)=>card?[]:[index]),random).slice(0,6);
-      const display=filler.filter(card=>!present.has(card.id)&&!opposite.has(card.id)&&specialties[specialty](card))
-        .sort(compareFor(i)).slice(0,frontSlots.length);
+      const available=filler.filter(card=>!present.has(card.id)&&!opposite.has(card.id)).sort(compareFor(i));
+      const display=specialtyStock(available,specialty,frontSlots.length);
       display.forEach((card,index)=>{
         booth[frontSlots[index]]=card;
         present.add(card.id);
@@ -248,5 +271,5 @@ const BINDER_DATA = (() => {
     seen.add(card.id);
     return {label:"Fits the brief",points:cardPoints(card),vintage:vintageBonus(card),sir:sirBonus(card)};
   }
-  return {cards,byId,shows,rarityText,vendorSpecialties,specialties,cardPoints,vintageBonus,sirBonus,rng,shuffle,fits,featured,selectTargets,makeStock,gradeTarget,chooseChase,letterGrade,testPick};
+  return {cards,byId,shows,rarityText,vendorSpecialties,vendorLayout,specialties,specialtyStock,cardPoints,vintageBonus,sirBonus,rng,shuffle,fits,featured,selectTargets,makeStock,gradeTarget,chooseChase,letterGrade,testPick};
 })();

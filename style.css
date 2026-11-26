@@ -96,6 +96,15 @@ kbd{display:inline-grid;place-items:center;min-width:18px;border:1px solid curre
 .binder-card:hover,.binder-card:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
 .discard-mark{position:absolute;right:3px;top:3px;display:grid;place-items:center;width:19px;height:19px;border-radius:50%;background:#101523e8;color:white;font-size:16px;line-height:1}
 .binder-card:hover .discard-mark,.binder-card:focus-visible .discard-mark{background:#883e36}
+.swap-panel{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:9px;margin-bottom:7px;
+  padding:7px 9px;background:#16223ff5;border:1px solid #c3a755;border-radius:9px;pointer-events:auto}
+#swapArt img{display:block;width:32px;height:auto;border-radius:3px}
+.swap-copy{display:grid;gap:2px;min-width:0;line-height:1.2}
+.swap-copy strong{color:var(--gold);font-size:.79rem;overflow-wrap:anywhere}
+.swap-copy span{font-size:.72rem;color:#d9e2f6}
+.swap-panel button{min-height:40px;padding:4px 8px;font-size:.75rem}
+.swap-panel:not([hidden])+.book-cover .binder-card{outline:2px solid #ffdc59c4;outline-offset:-2px}
+.swap-panel:not([hidden])+.book-cover .binder-card:is(:hover,:focus-visible){outline:3px solid #fff6cf;outline-offset:-3px}
 
 .results{background:#0c1121df;z-index:8;display:grid;place-items:center;padding:22px}
 .result-panel{width:min(760px,100%);padding:clamp(16px,4vw,34px);background:#162035;border:1px solid #9dbcec52;border-radius:20px;box-shadow:0 16px 60px #04050f9d}

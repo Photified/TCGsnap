@@ -39,7 +39,7 @@ let showIndex=0, route=null, run=null, mode="menu", isRaised=false;
 let ready=false, prepared=null, briefController=null, photoSaving=false;
 const lastChallenge=new Map();
 let installEvent=null, audio, frameTime=0, toastTimer=0, lastStep=0;
-let turnOffset=0, pitchOffset=0, followUntil=0, mouse=null, activePointer=null;
+let manualLook=false, pitchOffset=0, followUntil=0, mouse=null, activePointer=null;
 
 function persist() {
   save.owned=[...owned];
@@ -136,7 +136,8 @@ function openMenu(index=showIndex) {
   $("results").hidden=true;
   $("menu").hidden=false;
   if(ready) {
-    route=scene.setShow(showIndex,prepared?.showIndex===showIndex?prepared.stock:[]);
+    const plan=prepared?.showIndex===showIndex?prepared:null;
+    route=scene.setShow(showIndex,plan?.stock,plan?.vendorOrder);
     Object.assign(scene.camera,{x:0,y:1.66,z:.48,yaw:.35,pitch:.16});
     scene.draw();
   }
@@ -144,13 +145,13 @@ function openMenu(index=showIndex) {
 }
 function startRun(plan) {
   if(!ready || !plan || plan.showIndex!==showIndex) return;
-  route=scene.setShow(showIndex,plan.stock);
+  route=scene.setShow(showIndex,plan.stock,plan.vendorOrder);
   mode="run";
   run={picks:Array(plan.challenge.slots).fill(null),newlyOwned:new Set(),elapsed:0,length:show().vendors*show().seconds,
-    session:plan.challenge,chase:plan.chase,gradeTarget:plan.gradeTarget,lastBooth:-1,pan:null};
+    session:plan.challenge,chase:plan.chase,gradeTarget:plan.gradeTarget,lastBooth:-1,pan:null,swapCard:null};
   Object.assign(scene.camera,{x:0,y:1.66,z:0,yaw:.45,pitch:.29});
   lastStep=0;
-  turnOffset=0;
+  manualLook=false;
   pitchOffset=0;
   followUntil=0;
   mouse=null;
@@ -189,6 +190,12 @@ function refreshSlots() {
   return label;
 }
 function renderBook() {
+  const candidate=run.swapCard;
+  $("swapPreview").hidden=!candidate;
+  if(candidate) {
+    $("swapArt").replaceChildren(faceImage(candidate.face));
+    $("swapCardName").textContent=`${candidate.face.name} · ${candidate.face.printing}`;
+  }
   const count=run.session.slots;
   const split=Math.ceil(count/2);
   const pockets=Array.from({length:count},(_,i) => {
@@ -197,12 +204,16 @@ function renderBook() {
       const {face}=run.picks[i];
       const button=el("button",undefined,"binder-card");
       button.type="button";
-      button.title=`Discard ${face.name}`;
-      button.setAttribute("aria-label",`Discard ${face.name}, ${face.printing}, from slot ${i+1}`);
-      const remove=el("span","×","discard-mark");
-      remove.setAttribute("aria-hidden","true");
-      button.append(faceImage(face),remove);
-      button.addEventListener("click",()=>discard(i));
+      const action=candidate?"Replace":"Discard";
+      button.title=`${action} ${face.name}`;
+      button.setAttribute("aria-label",`${action} ${face.name}, ${face.printing}, in slot ${i+1}`);
+      button.append(faceImage(face));
+      if(!candidate) {
+        const remove=el("span","×","discard-mark");
+        remove.setAttribute("aria-hidden","true");
+        button.append(remove);
+      }
+      button.addEventListener("click",()=>useSleeve(i));
       pocket.append(button);
     } else {
       pocket.append(el("span",String(i+1)));
@@ -221,7 +232,12 @@ function setBinder(raised) {
   $("binder").setAttribute("aria-hidden",String(!raised));
   $("binderBtn").setAttribute("aria-expanded",String(raised));
   $("hoverCard").hidden=true;
-  if(raised && run) renderBook();
+  if(raised && run) {
+    renderBook();
+  } else {
+    if(run) run.swapCard=null;
+    $("swapPreview").hidden=true;
+  }
 }
 function notifyPickup(message,slots) {
   $("pickupToast").textContent=message;
@@ -231,20 +247,47 @@ function notifyPickup(message,slots) {
   toastTimer=setTimeout(()=>{$("pickupToast").hidden=true;},1000);
 }
 function pick(card) {
-  if(!card||card.taken) return;
+  if(mode!=="run"||!card||card.taken||$("pauseDialog").open) return;
   const slot=run.picks.indexOf(null);
-  if(slot<0) return;
-  card.taken=true;
+  if(slot>=0) {
+    collectInSlot(slot,card);
+    return;
+  }
+  run.swapCard=card;
+  setBinder(true);
+  $("pickupToast").hidden=true;
+  $("status").textContent=`Binder full. Choose a card to replace with ${card.face.name}, ${card.face.printing}.`;
+}
+function changeSlot(slot,card) {
+  const previous=run.picks[slot];
   run.picks[slot]=card;
-  if(!owned.has(card.face.id)) run.newlyOwned.add(card.face.id);
-  owned.add(card.face.id);
-  if(!builtIn.has(card.face.id)) {
-    savedLive.set(card.face.id,card.face);
-    data.byId.set(card.face.id,card.face);
+  if(previous) {
+    previous.taken=false;
+    const {id}=previous.face;
+    if(run.newlyOwned.has(id)&&!run.picks.some(pick=>pick?.face.id===id)) {
+      owned.delete(id);
+      run.newlyOwned.delete(id);
+      if(savedLive.delete(id)) data.byId.delete(id);
+    }
+  }
+  if(card) {
+    card.taken=true;
+    const {id}=card.face;
+    if(!owned.has(id)) run.newlyOwned.add(id);
+    owned.add(id);
+    if(!builtIn.has(id)) {
+      savedLive.set(id,card.face);
+      data.byId.set(id,card.face);
+    }
   }
   persist();
-  const slots=refreshSlots();
-  notifyPickup(`${card.face.name} · ${card.face.printing}`,slots);
+  return refreshSlots();
+}
+function collectInSlot(slot,card) {
+  const swapping=Boolean(run.picks[slot]);
+  run.swapCard=null;
+  const slots=changeSlot(slot,card);
+  notifyPickup(`${swapping?"Swapped in ":""}${card.face.name} · ${card.face.printing}`,slots);
   if(!reducedMotion) {
     $("flash").classList.remove("blink");
     void $("flash").offsetWidth;
@@ -252,21 +295,22 @@ function pick(card) {
   }
   playTone("pick");
 }
-function discard(slot) {
+function useSleeve(slot) {
   if(mode!=="run"||!isRaised||$("pauseDialog").open) return;
   const card=run.picks[slot];
   if(!card) return;
-  run.picks[slot]=null;
-  card.taken=false;
-  const {id,name}=card.face;
-  if(run.newlyOwned.has(id)&&!run.picks.some(pick=>pick?.face.id===id)) {
-    owned.delete(id);
-    run.newlyOwned.delete(id);
-    if(savedLive.delete(id)) data.byId.delete(id);
-    persist();
+  if(run.swapCard) {
+    collectInSlot(slot,run.swapCard);
+  } else {
+    const slots=changeSlot(slot,null);
+    notifyPickup(`Discarded ${card.face.name}`,slots);
   }
-  const slots=refreshSlots();
-  notifyPickup(`Discarded ${name}`,slots);
+}
+function cancelSwap() {
+  if(mode!=="run"||!run.swapCard) return;
+  run.swapCard=null;
+  renderBook();
+  $("status").textContent="Swap cancelled.";
 }
 function review() {
   if(mode!=="run") return;
@@ -337,13 +381,14 @@ function pause() {
   $("pauseDialog").showModal();
 }
 function clamp(x,min,max) { return Math.max(min,Math.min(max,x)); }
+function wrapAngle(angle) { return Math.atan2(Math.sin(angle),Math.cos(angle)); }
 function stationIndex() {
   return Math.min(Math.floor(run.elapsed/show().seconds),route.stations.length-1);
 }
 function steer(direction) {
   if(mode!=="run"||$("pauseDialog").open) return;
   run.pan={station:stationIndex(),side:direction,at:performance.now()};
-  turnOffset=0;
+  manualLook=false;
   pitchOffset=0;
   followUntil=0;
   mouse=null;
@@ -394,15 +439,18 @@ function tick(time) {
     $("turnL").setAttribute("aria-pressed",String(booth.side<0));
     $("turnR").setAttribute("aria-pressed",String(booth.side>0));
   }
-  const showCue=side&&time-run.pan.at<1500;
-  $("sideCue").hidden=!showCue&&scene.camera.z-index*scene.aisle>1.15;
   $("progress").value=fraction;
   if(time>followUntil&&!activePointer) {
-    turnOffset*=1-Math.min(dt*.9,1);
+    manualLook=false;
     pitchOffset*=1-Math.min(dt*.85,1);
   }
-  const yaw=clamp(aisleYaw(route.stations,index,scene.camera.z,side)+turnOffset,-2.15,2.15);
-  scene.camera.yaw+=(yaw-scene.camera.yaw)*Math.min(dt*(activePointer?22:side?11:8),1);
+  const showCue=side&&time-run.pan.at<1500;
+  $("sideCue").hidden=manualLook||(!showCue&&scene.camera.z-index*scene.aisle>1.15);
+  if(!manualLook) {
+    const yaw=aisleYaw(route.stations,index,scene.camera.z,side);
+    const turn=wrapAngle(yaw-scene.camera.yaw);
+    scene.camera.yaw=wrapAngle(scene.camera.yaw+turn*Math.min(dt*(side?11:8),1));
+  }
   const stride=scene.camera.z/.76;
   const step=Math.floor(stride);
   const gait=stride*Math.PI;
@@ -414,7 +462,7 @@ function tick(time) {
     lastStep=step;
     playStep();
   }
-  const canHover=mouse&&!activePointer&&!binderCovers(mouse.x,mouse.y)&&run.picks.includes(null);
+  const canHover=mouse&&!activePointer&&!binderCovers(mouse.x,mouse.y);
   const highlighted=canHover?scene.hit(mouse.x,mouse.y):null;
   hover(highlighted);
   scene.draw(highlighted,run.elapsed);
@@ -440,10 +488,12 @@ course.addEventListener("pointermove",event => {
   if(!activePointer||event.pointerId!==activePointer.id) return;
   const distance=Math.hypot(x-activePointer.x,y-activePointer.y);
   if(distance>5||activePointer.moved) {
-    turnOffset=clamp(turnOffset+(activePointer.lastX-x)*.007,-2.15,2.15);
+    const radiansPerPixel=Math.PI/Math.min(course.clientWidth*.65,480);
+    scene.camera.yaw=wrapAngle(scene.camera.yaw+(activePointer.lastX-x)*radiansPerPixel);
+    manualLook=true;
     pitchOffset=clamp(pitchOffset+(y-activePointer.lastY)*.004,-.52,.56);
     activePointer.moved=true;
-    followUntil=performance.now()+2000;
+    followUntil=performance.now()+4000;
   }
   activePointer.lastX=x;
   activePointer.lastY=y;
@@ -452,9 +502,10 @@ course.addEventListener("pointerup",event => {
   if(!activePointer||event.pointerId!==activePointer.id) return;
   const {moved,card}=activePointer;
   activePointer=null;
+  if(moved) followUntil=performance.now()+4000;
   if(!moved&&mode==="run"&&!$("pauseDialog").open) pick(card);
 });
-course.addEventListener("pointercancel",event => { if(activePointer?.id===event.pointerId) activePointer=null; });
+course.addEventListener("lostpointercapture",event => { if(activePointer?.id===event.pointerId) activePointer=null; });
 course.addEventListener("pointerleave",() => { mouse=null; });
 document.addEventListener("keydown",event => {
   if(mode!=="run"||$("pauseDialog").open) return;
@@ -464,13 +515,15 @@ document.addEventListener("keydown",event => {
   } else if(event.code==="KeyB"&&!event.repeat) {
     setBinder(!isRaised);
   } else if(["Escape","KeyP"].includes(event.code)&&!event.repeat) {
-    pause();
+    if(event.code==="Escape"&&run.swapCard) cancelSwap();
+    else pause();
   }
 });
 document.addEventListener("visibilitychange",() => { if(document.hidden&&mode==="run") pause(); });
 window.addEventListener("resize",() => { if(ready&&mode!=="run") scene.draw(); });
 $("startBtn").addEventListener("click",()=>openBrief());
 $("binderBtn").addEventListener("click",() => setBinder(!isRaised));
+$("cancelSwap").addEventListener("click",cancelSwap);
 $("turnL").addEventListener("click",() => steer(-1));
 $("turnR").addEventListener("click",() => steer(1));
 $("pauseBtn").addEventListener("click",pause);
@@ -688,9 +741,9 @@ function sampledPool(cards,index,challenge,favorites,limit,random) {
     }
   }
   const specialtyQuota=Math.ceil(limit*.075);
-  for(const matchesSpecialty of Object.values(data.specialties)) {
-    const options=shuffled.filter(card=>!data.fits(challenge,card)&&matchesSpecialty(card));
-    for(const card of options.slice(0,specialtyQuota)) add(card);
+  for(const label of Object.keys(data.specialties)) {
+    const options=shuffled.filter(card=>!data.fits(challenge,card)&&!included.has(card.id));
+    for(const card of data.specialtyStock(options,label,specialtyQuota)) add(card);
   }
   for(const card of shuffled) {
     if(included.size>=limit) break;
@@ -767,13 +820,14 @@ async function prepareRun(index,challenge,signal) {
     const loaded=[...entries.values()].sort((a,b)=>(order.get(a.card.id)??Infinity)-(order.get(b.card.id)??Infinity));
     const available=loaded.map(entry=>entry.card);
     const featured=favorites.filter(card=>entries.has(card.id));
-    const stock=data.makeStock(index,available,challenge,featured,seed);
+    const vendorOrder=data.vendorLayout(index,seed);
+    const stock=data.makeStock(index,available,challenge,featured,seed,vendorOrder);
     const chase=data.chooseChase(challenge,stock,seed,chaseBadges);
     scene.useArt(loaded);
-    prepared={showIndex:index,challenge,favorites:featured,stock,chase,gradeTarget:data.gradeTarget(challenge,stock),message:cachedOnly?`Ready with ${available.length} saved printings.`:
+    prepared={showIndex:index,challenge,favorites:featured,stock,vendorOrder,chase,gradeTarget:data.gradeTarget(challenge,stock),message:cachedOnly?`Ready with ${available.length} saved printings.`:
       `Ready · ${available.length} distinct printings from the ${live?"TCGdex":"built-in"} catalog.`};
     if(mode==="menu") {
-      route=scene.setShow(index,stock);
+      route=scene.setShow(index,stock,vendorOrder);
       scene.draw();
     }
     successfulBrief(prepared);
