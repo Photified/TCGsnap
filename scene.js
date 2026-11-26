@@ -3,37 +3,55 @@
 const BinderScene = (() => {
   const width = 128;
   const height = 180;
-  const tile = 128;
-  const atlasSize = 2048;
   const aisle = 8.8;
+  const exitLight=[1,.974,.875];
   const camera = {x:0,y:1.66,z:0,yaw:0,pitch:.21};
   const cardFaces = new Map();
   const boothsBranding=BINDER_DATA.shows.flatMap(show=>show.names.flatMap((name,i)=>[
     {name,color:show.colors[i]}, {name:show.altNames[i],color:show.colors[(i+2)%show.colors.length]}
   ]));
-  const signOffset=(atlasSize/tile)**2-boothsBranding.length;
-  const bannerSlots=new Map(boothsBranding.map(({name},i)=>[name,signOffset+i]));
+  const bannerSlots=new Map();
   let illustrated=false;
   const artSlots=new Map();
   const atlas = document.createElement("canvas");
-  atlas.width = atlas.height = atlasSize;
   const atlasCtx = atlas.getContext("2d");
+  let tile,tilesPerRow,signOffset,exitSlot,doorwayZ;
   let gl,software,canvas,program,texture,uniforms,staticBuffer,cardBuffer,personBuffer;
   let softwareGeometry;
   let booths = [], sections = [], people = [];
   let poses = [];
   let zoom = [1,1];
 
+  function configureAtlas(compact) {
+    atlas.width=compact?2048:4096;
+    atlas.height=2048;
+    tile=compact?128:176;
+    tilesPerRow=Math.floor(atlas.width/tile);
+    signOffset=tilesPerRow*Math.floor(atlas.height/tile)-boothsBranding.length-1;
+    exitSlot=signOffset+boothsBranding.length;
+    boothsBranding.forEach(({name},i)=>bannerSlots.set(name,signOffset+i));
+  }
+
   function bounds(id) {
-    const x=(id%16)*tile;
-    const y=Math.floor(id/16)*tile;
-    return [(x+2)/atlasSize,(y+2)/atlasSize,(x+126)/atlasSize,(y+126)/atlasSize];
+    const x=(id%tilesPerRow)*tile;
+    const y=Math.floor(id/tilesPerRow)*tile;
+    return [(x+2)/atlas.width,(y+2)/atlas.height,(x+tile-2)/atlas.width,(y+tile-2)/atlas.height];
   }
 
   function addToAtlas(id,image) {
-    const x=(id%16)*tile;
-    const y=Math.floor(id/16)*tile;
+    const x=(id%tilesPerRow)*tile;
+    const y=Math.floor(id/tilesPerRow)*tile;
     atlasCtx.drawImage(image,x,y,tile,tile);
+  }
+
+  function drawExitLight() {
+    const x=(exitSlot%tilesPerRow)*tile,y=Math.floor(exitSlot/tilesPerRow)*tile;
+    const glow=atlasCtx.createRadialGradient(x+tile*.51,y+tile*.39,tile*.08,x+tile*.51,y+tile*.45,tile*.72);
+    glow.addColorStop(0,"#fffdf1");
+    glow.addColorStop(.62,"#fff5d5");
+    glow.addColorStop(1,"#b9d5e3");
+    atlasCtx.fillStyle=glow;
+    atlasCtx.fillRect(x,y,tile,tile);
   }
 
   function drawBoothBanners(pictures=[]) {
@@ -172,6 +190,8 @@ const BinderScene = (() => {
   function init(element) {
     canvas=element;
     gl=canvas.getContext("webgl",{alpha:false,antialias:true});
+    configureAtlas(gl&&gl.getParameter(gl.MAX_TEXTURE_SIZE)<4096);
+    drawExitLight();
     if (!gl) {
       software=canvas.getContext("2d",{alpha:false});
       if (!software) return false;
@@ -186,8 +206,10 @@ const BinderScene = (() => {
       return shader;
     }
     program=gl.createProgram();
-    gl.attachShader(program,compile(gl.VERTEX_SHADER,shaders.vertex));
-    gl.attachShader(program,compile(gl.FRAGMENT_SHADER,shaders.fragment));
+    const uvPrecision=gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER,gl.HIGH_FLOAT)?.precision?"highp":"mediump";
+    const declareUv=source=>source.replace("varying vec2 vUv",`varying ${uvPrecision} vec2 vUv`);
+    gl.attachShader(program,compile(gl.VERTEX_SHADER,declareUv(shaders.vertex)));
+    gl.attachShader(program,compile(gl.FRAGMENT_SHADER,declareUv(shaders.fragment)));
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
     gl.useProgram(program);
@@ -197,6 +219,13 @@ const BinderScene = (() => {
     gl.bindTexture(gl.TEXTURE_2D,texture);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    const anisotropy=gl.getExtension("EXT_texture_filter_anisotropic")||
+      gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic")||
+      gl.getExtension("MOZ_EXT_texture_filter_anisotropic");
+    if(anisotropy) {
+      const max=gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+      gl.texParameterf(gl.TEXTURE_2D,anisotropy.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,max));
+    }
     drawBoothBanners();
     uploadAtlas();
     staticBuffer=gl.createBuffer();
@@ -225,19 +254,23 @@ const BinderScene = (() => {
     vertex(a,u0,v0);vertex(c,u1,v1);vertex(d,u0,v1);
   }
 
-  function box(out,x1,y1,z1,x2,y2,z2,hex) {
+  function box(out,x1,y1,z1,x2,y2,z2,hex,light=0) {
     const a=[x1,y1,z1], b=[x2,y1,z1], c=[x2,y2,z1], d=[x1,y2,z1];
     const e=[x1,y1,z2], f=[x2,y1,z2], g=[x2,y2,z2], h=[x1,y2,z2];
-    quad(out,a,b,c,d,rgb(hex,.84));quad(out,b,f,g,c,rgb(hex,.67));
-    quad(out,f,e,h,g,rgb(hex,.74));quad(out,e,a,d,h,rgb(hex,.75));
-    quad(out,d,c,g,h,rgb(hex,1.10));quad(out,e,f,b,a,rgb(hex,.47));
+    const color=shade=>{
+      const base=rgb(hex,shade);
+      return light?base.map((value,i)=>value+(exitLight[i]-value)*light):base;
+    };
+    quad(out,a,b,c,d,color(.84));quad(out,b,f,g,c,color(.67));
+    quad(out,f,e,h,g,color(.74));quad(out,e,a,d,h,color(.75));
+    quad(out,d,c,g,h,color(1.10));quad(out,e,f,b,a,color(.47));
   }
 
   function sideBox(out,side,x1,y1,z1,x2,y2,z2,color) {
     box(out,Math.min(side*x1,side*x2),y1,z1,Math.max(side*x1,side*x2),y2,z2,color);
   }
 
-  function floor(out,length,index) {
+  function floor(out,textured,length,index) {
     const floorColor=["#3d3b4c","#393a50","#333b50"][index];
     box(out,-10,-.12,-5,10,-.005,length+12,floorColor);
     const carpet=["#373446","#353649","#30394d"][index];
@@ -251,7 +284,20 @@ const BinderScene = (() => {
     box(out,-10,0,-5,-5.75,6.6,length+12,"#313245");
     box(out,5.75,0,-5,10,6.6,length+12,"#313245");
     box(out,-6,5.8,-5,6,6,length+12,"#252b3d");
-    box(out,-6,-.02,length+8,6,6,length+8.3,"#424355");
+    const door=doorwayZ;
+    const jamb=1.43,lintel=2.87;
+    box(out,-6,-.02,door,-jamb,6,door+.30,"#424355");
+    box(out,jamb,-.02,door,6,6,door+.30,"#424355");
+    box(out,-jamb,lintel,door,jamb,6,door+.30,"#424355");
+    box(out,-jamb-.12,0,door-.10,-jamb+.025,lintel+.14,door+.36,"#aaa5a3");
+    box(out,jamb-.025,0,door-.10,jamb+.12,lintel+.14,door+.36,"#aaa5a3");
+    box(out,-jamb,lintel-.04,door-.10,jamb,lintel+.14,door+.36,"#aaa5a3");
+    box(out,-jamb+.027,.016,door-.10,jamb-.027,.031,door+.43,"#b9ae99");
+    quad(out,[-1.48,.019,door-.55],[1.48,.019,door-.55],
+      [1.82,.019,door+3.45],[-1.82,.019,door+3.45],rgb("#d9c9a4"));
+    const outside=door+3.45;
+    quad(textured,[-3.2,4.35,outside],[3.2,4.35,outside],[3.2,0,outside],[-3.2,0,outside],
+      [1,1,1],bounds(exitSlot));
     for (let z=-3;z<length+8;z+=4.4) {
       box(out,-5.75,5.05,z,5.75,5.19,z+.23,"#575b6b");
       box(out,-2.6,5.02,z+.07,-.9,5.052,z+.18,"#f6dba4");
@@ -277,22 +323,23 @@ const BinderScene = (() => {
   const accessoryColors=["#d4bb88","#a85e56","#7f9abc","#4b5f54","#824e74","#423c49"];
 
   function actorBox(out,pose,left,y,back,right,top,front,color) {
-    const {x,z,side,direction}=pose;
+    const {x,z,side,direction,light}=pose;
     const a=(side?-side:direction)*back;
     const b=(side?-side:direction)*front;
     if(side) {
-      box(out,x+Math.min(a,b),y+pose.y,z+left,x+Math.max(a,b),top+pose.y,z+right,color);
+      box(out,x+Math.min(a,b),y+pose.y,z+left,x+Math.max(a,b),top+pose.y,z+right,color,light);
     } else {
-      box(out,x+left,y+pose.y,z+Math.min(a,b),x+right,top+pose.y,z+Math.max(a,b),color);
+      box(out,x+left,y+pose.y,z+Math.min(a,b),x+right,top+pose.y,z+Math.max(a,b),color,light);
     }
   }
 
   function person(out,pose) {
-    const {index,shirt,walking,phase,gesture}=pose;
+    const {index,shirt,walking,phase,gesture,tall}=pose;
+    const woman=index%5<2;
+    const hairstyle=Math.floor(index/5)%4;
     const skin=skinColors[(index*3)%skinColors.length];
     const hair=hairColors[(index*7)%hairColors.length];
     const accent=accessoryColors[(index*5+1)%accessoryColors.length];
-    const tall=(index%5-1)*.027;
     const step=walking?Math.sin(phase)*.16:0;
     const swing=walking?Math.sin(phase)*.105:0;
     const pants=["#38394a","#3f4359","#423b46"][index%3];
@@ -301,12 +348,16 @@ const BinderScene = (() => {
       const x=side*.104,d=step*side;
       body(x-.073,.06,d-.084,x+.073,.78,d+.084,pants);
       body(x-.081,.018,d-.10,x+.081,.096,d+.129,"#272a35");
-      const reach=walking?-swing*side:side>0?gesture*.30:0;
-      const lift=walking?0:side>0?gesture*.115:0;
-      body(side*.228-.065,.87+tall+lift,reach-.068,side*.228+.065,1.36+tall,reach+.066,shirt);
-      body(side*.228-.061,.80+tall+lift,reach-.065,side*.228+.061,.95+tall+lift,reach+.073,skin);
+      const arm=side*(woman?.208:.219);
+      const reach=walking?-swing*side:side>0?gesture*.24:0;
+      const elbow=.94+tall+(walking||side<0?0:gesture*.13);
+      body(arm-.062,elbow-.023,-.067,arm+.062,1.36+tall,.065,shirt);
+      body(arm-.059,elbow-.074,Math.min(-.055,reach-.047),
+        arm+.059,elbow+.031,Math.max(.064,reach+.037),shirt);
+      body(arm-.055,elbow-.137,reach-.045,arm+.055,elbow-.035,reach+.072,skin);
     }
-    body(-.176,.75,-.122,.176,1.38+tall,.122,shirt);
+    const shoulder=woman?.161:.176;
+    body(-shoulder,.75,-.122,shoulder,1.38+tall,.122,shirt);
     body(-.168,.75,-.128,.168,.81,.126,pants);
     if(index%3===0) {
       body(-.129,.91,-.217,.129,1.28+tall,-.126,accent);
@@ -320,12 +371,28 @@ const BinderScene = (() => {
     body(-.071,1.32+tall,-.062,.071,1.46+tall,.065,skin);
     body(-headWidth,1.39+tall,-.104,headWidth,1.68+tall,.104,skin);
     body(-headWidth-.010,1.63+tall,-.115,headWidth+.010,1.72+tall,.111,hair);
-    if(index%4===0) {
+    if(woman&&hairstyle===0) {
+      body(-headWidth-.024,1.285+tall,-.128,headWidth+.024,1.665+tall,-.050,hair);
+      body(-headWidth-.023,1.304+tall,-.065,-headWidth+.015,1.637+tall,.076,hair);
+      body(headWidth-.015,1.319+tall,-.067,headWidth+.023,1.633+tall,.058,hair);
+    } else if(woman&&hairstyle===1) {
+      body(-headWidth,1.507+tall,-.129,headWidth,1.661+tall,-.056,hair);
+      body(-.056,1.507+tall,-.160,.056,1.596+tall,-.100,accent);
+      body(-.062,1.347+tall,-.204,.062,1.561+tall,-.147,hair);
+    } else if(woman&&hairstyle===2) {
+      body(-headWidth-.020,1.407+tall,-.124,headWidth+.020,1.665+tall,-.050,hair);
+      body(-headWidth-.018,1.409+tall,-.069,-headWidth+.017,1.647+tall,.091,hair);
+      body(headWidth-.017,1.409+tall,-.069,headWidth+.018,1.647+tall,.091,hair);
+      body(-headWidth,1.584+tall,.099,.034,1.673+tall,.122,hair);
+    } else if(index%4===0) {
       body(-headWidth-.015,1.41+tall,-.118,headWidth+.015,1.66+tall,-.050,hair);
     } else if(index%4===1) {
       body(-headWidth-.007,1.54+tall,.092,-.030,1.67+tall,.121,hair);
     }
-    if(index%5===0) {
+    if(woman&&hairstyle===3) {
+      body(-.144,1.668+tall,-.128,.144,1.723+tall,.166,accent);
+      body(-.113,1.713+tall,-.104,.113,1.783+tall,.098,accent);
+    } else if(!woman&&index%5===0) {
       body(-.148,1.676+tall,-.130,.148,1.748+tall,.175,accent);
       body(-.116,1.738+tall,-.109,.116,1.806+tall,.105,accent);
     } else if(index%5===2) {
@@ -343,7 +410,10 @@ const BinderScene = (() => {
       body(.041,1.522+tall,.101,.072,1.549+tall,.112,"#332a35");
     }
     body(-.022,1.473+tall,.102,.022,1.521+tall,.130,skin);
-    if(index%6===3) {
+    if(woman&&index%2===0) {
+      body(-headWidth-.013,1.420+tall,.037,-headWidth+.005,1.445+tall,.064,"#d6b779");
+      body(headWidth-.005,1.420+tall,.037,headWidth+.013,1.445+tall,.064,"#d6b779");
+    } else if(!woman&&index%6===3) {
       body(-.067,1.392+tall,.102,.067,1.465+tall,.117,hair);
     }
     body(-.038,1.433+tall,.116,.038,1.449+tall,.127,"#6f3e40");
@@ -361,7 +431,7 @@ const BinderScene = (() => {
     const cy=Math.cos(camera.yaw),sy=Math.sin(camera.yaw);
     for(const actor of people) {
       const {index,side,shirt}=actor;
-      let x,z,direction=0,phase=0,gesture=0;
+      let x,z,direction=0,phase=0,gesture=0,light=0;
       if(side) {
         gesture=vendorGesture(seconds,index);
         x=side*(3.31-gesture*.07);
@@ -371,6 +441,9 @@ const BinderScene = (() => {
         const cycle=travel%(2*actor.span);
         direction=cycle<actor.span?1:-1;
         z=Math.min(cycle,2*actor.span-cycle)-8;
+        light=Math.max(0,(z-doorwayZ+.08)/2.42);
+        if(light>=1) continue;
+        light=light*light*(3-2*light);
         x=actor.lane*(.64+.13*Math.sin(seconds*.71+actor.phase));
         phase=seconds*actor.speed*10+actor.phase;
       }
@@ -380,7 +453,8 @@ const BinderScene = (() => {
       if(depth<-.72||depth>43||Math.abs(horizontal)>(Math.max(0,depth)+.7)/zoom[0]+.9) continue;
       const walking=!side;
       const y=walking?Math.abs(Math.sin(phase))*.025:0;
-      const pose={index,side,shirt,x,y,z,walking,phase,direction,gesture};
+      const tall=(Math.floor(index/3)%5-1)*.027-(index%5<2?.048:0);
+      const pose={index,side,shirt,x,y,z,walking,phase,direction,gesture,light,tall};
       poses.push(pose);
       person(out,pose);
     }
@@ -408,9 +482,6 @@ const BinderScene = (() => {
       quad(textured,[side*4.261,2.75,left],[side*4.261,2.75,right],
         [side*4.261,1.06,right],[side*4.261,1.06,left],[1,1,1],[from,v1,to,v2]);
     }
-    sideBox(out,side,3.03,0,z-1.04,3.36,.57,z-.40,"#59506b");
-    sideBox(out,side,3.03,0,z+1.51,3.62,.76,z+2.02,"#736955");
-    sideBox(out,side,3.51,.93,z-2.45,3.91,1.4,z-1.92,"#ad829d");
     people.push({side,z:z-.14,index:index+layout*11,shirt:color});
     if(layout===2&&index%3===0) {
       people.push({side,z:z+2.10,index:index+47,shirt:accessoryColors[index%accessoryColors.length]});
@@ -425,7 +496,7 @@ const BinderScene = (() => {
       const zStart=zMid-group.cols*widthStep/2;
       const xStart=near+.13;
       const depthStep=.289;
-      const slope=.40+(g===0?.14:0);
+      const slope=.46+(g===0?.13:0);
       const trayBase=tableY+.075+(g===0?.1:0);
       const nearX=xStart-.066;
       const farX=xStart+group.rows*depthStep+.06;
@@ -436,8 +507,10 @@ const BinderScene = (() => {
       quad(out,[side*nearX,nearY,z1],[side*nearX,nearY,z2],[side*farX,farY,z2],[side*farX,farY,z1],rgb(trayColor));
       sideBox(out,side,nearX-.021,tableY,z1,nearX,nearY+.023,z2,g===0?"#a997a9":"#8d7c82");
       sideBox(out,side,farX,tableY,z1,farX+.035,farY+.018,z2,"#746879");
-      sideBox(out,side,nearX,tableY,z1-.023,farX,tableY+.042,z1,"#65586b");
-      sideBox(out,side,nearX,tableY,z2,farX,tableY+.042,z2+.023,"#65586b");
+      for(const edge of [z1,z2]) {
+        quad(out,[side*nearX,tableY,edge],[side*farX,tableY,edge],
+          [side*farX,farY,edge],[side*nearX,nearY,edge],rgb(trayColor,.79));
+      }
       if(g===1) {
         const seam=zStart+3*widthStep;
         quad(out,[side*nearX,nearY+.009,seam-.014],[side*nearX,nearY+.009,seam+.014],
@@ -462,7 +535,8 @@ const BinderScene = (() => {
     booths=[];
     people=[];
     const length=show.vendors*aisle;
-    floor(out,length,index);
+    doorwayZ=length+8;
+    floor(out,textured,length,index);
     const stations=[];
     for(let i=0;i<show.vendors;i++) {
       const z=5+i*aisle, side=i%2===0?1:-1;
@@ -474,7 +548,7 @@ const BinderScene = (() => {
       }
       stations.push({primary:entry,opposite});
     }
-    const span=length+17;
+    const span=doorwayZ+3.25+8;
     const random=BINDER_DATA.rng(411+index*878);
     for(let i=0;i<show.shoppers;i++) {
       const offset=span*(i+.55+(random()-.5)*.5)/show.shoppers;
@@ -559,20 +633,34 @@ const BinderScene = (() => {
   }
 
   function drawAtlasFace(ctx,points,uv) {
-    const sx=uv[0]*atlasSize,sy=uv[1]*atlasSize;
-    const sw=(uv[2]-uv[0])*atlasSize,sh=(uv[3]-uv[1])*atlasSize;
+    const sx=uv[0]*atlas.width,sy=uv[1]*atlas.height;
+    const sw=(uv[2]-uv[0])*atlas.width,sh=(uv[3]-uv[1])*atlas.height;
     const [a,b,c,d]=points;
-    function drawHalf(start,end,across,reverse) {
+    const across=[a[0]+c[0]-b[0],a[1]+c[1]-b[1]];
+    function paint(end,side,mask) {
       ctx.save();
-      polygon(ctx,reverse?[a,c,d]:[a,b,c]);
+      polygon(ctx,mask);
       ctx.clip();
-      ctx.transform((end[0]-start[0])/sw,(end[1]-start[1])/sw,
-        (across[0]-start[0])/sh,(across[1]-start[1])/sh,start[0],start[1]);
+      ctx.transform((end[0]-a[0])/sw,(end[1]-a[1])/sw,
+        (side[0]-a[0])/sh,(side[1]-a[1])/sh,a[0],a[1]);
       ctx.drawImage(atlas,sx,sy,sw,sh,0,0,sw,sh);
       ctx.restore();
     }
-    drawHalf(a,b,[a[0]+c[0]-b[0],a[1]+c[1]-b[1]],false);
-    drawHalf(a,[a[0]+c[0]-d[0],a[1]+c[1]-d[1]],d,true);
+    if(Math.hypot(d[0]-across[0],d[1]-across[1])<.55) {
+      paint(b,d,points);
+      return;
+    }
+    // Overlap the two clips at their shared edge to avoid a hairline in the art.
+    const dx=c[0]-a[0],dy=c[1]-a[1],length=Math.hypot(dx,dy);
+    if(!length) return;
+    const direction=Math.sign(dx*(d[1]-a[1])-dy*(d[0]-a[0]));
+    const shiftX=-dy/length*direction,shiftY=dx/length*direction;
+    ctx.save();
+    polygon(ctx,points);
+    ctx.clip();
+    paint(b,across,[a,b,c,[c[0]+shiftX,c[1]+shiftY],[a[0]+shiftX,a[1]+shiftY]]);
+    paint([a[0]+c[0]-d[0],a[1]+c[1]-d[1]],d,[a,c,d]);
+    ctx.restore();
   }
 
   function drawSoftware(w,h,rotation,geometry,crowd) {
@@ -623,8 +711,8 @@ const BinderScene = (() => {
 
   function draw(highlight,seconds=0) {
     const cssWidth=canvas.clientWidth,cssHeight=canvas.clientHeight;
-    const pixelCap=gl?1.65:Math.min(1,Math.sqrt(1280000/(cssWidth*cssHeight)));
-    const ratio=Math.min(window.devicePixelRatio||1,pixelCap);
+    const pixelBudget=gl?2900000:1600000;
+    const ratio=Math.min(window.devicePixelRatio||1,gl?2.75:1.8,Math.sqrt(pixelBudget/(cssWidth*cssHeight)));
     const w=Math.round(cssWidth*ratio),h=Math.round(cssHeight*ratio);
     if(!w||!h) return;
     if(canvas.width!==w||canvas.height!==h) {
@@ -681,7 +769,7 @@ const BinderScene = (() => {
         const at=(pose.z-camera.z)/dz;
         if(at<=.13 || at>=best) continue;
         const x=camera.x+dx*at,y=camera.y+dy*at-pose.y;
-        const height=(pose.index%5-1)*.027;
+        const height=pose.tall;
         const shoulder=y>=.77 && y<=1.36+height && Math.abs(x-pose.x)<.18;
         const head=y>1.36+height && y<=1.71+height && Math.abs(x-pose.x)<.115;
         if(shoulder||head) return null;
