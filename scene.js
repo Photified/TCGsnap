@@ -78,6 +78,8 @@ const BinderScene = (() => {
       ctx.fillRect(0,0,art.width,art.height);
       ctx.fillStyle=color;
       ctx.fillRect(0,art.height-9,art.width,9);
+      const specialty=BINDER_DATA.vendorSpecialties[name];
+      const titleY=specialty?104:136;
       ctx.font="900 84px system-ui";
       ctx.textAlign="center";
       ctx.textBaseline="middle";
@@ -89,10 +91,17 @@ const BinderScene = (() => {
       ctx.shadowColor="#070a12";
       ctx.shadowBlur=17;
       ctx.shadowOffsetY=9;
-      ctx.strokeText(name.toUpperCase(),art.width/2,136,art.width-75);
+      ctx.strokeText(name.toUpperCase(),art.width/2,titleY,art.width-75);
       ctx.restore();
-      ctx.strokeText(name.toUpperCase(),art.width/2,136,art.width-75);
-      ctx.fillText(name.toUpperCase(),art.width/2,136,art.width-75);
+      ctx.strokeText(name.toUpperCase(),art.width/2,titleY,art.width-75);
+      ctx.fillText(name.toUpperCase(),art.width/2,titleY,art.width-75);
+      if(specialty) {
+        ctx.font="900 46px system-ui";
+        ctx.lineWidth=8;
+        ctx.fillStyle="#ffdf7b";
+        ctx.strokeText(specialty.toUpperCase(),art.width/2,186);
+        ctx.fillText(specialty.toUpperCase(),art.width/2,186);
+      }
       addToAtlas(bannerSlots.get(name),art);
     });
   }

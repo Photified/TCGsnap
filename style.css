@@ -50,7 +50,9 @@ h2{font-size:1.55rem;line-height:1.15;letter-spacing:-.025em}
 .objective{display:grid;gap:2px;min-width:170px}
 .objective>span:first-child,.run-meter span{color:var(--gold);font-weight:850;text-transform:uppercase;font-size:.67rem;letter-spacing:.1em}
 .objective>strong{font-size:1.15rem}
-.objective>span:last-child{color:#d8d9e2;font-size:.75rem}
+#hudBrief,#hudChase{color:#d8d9e2;font-size:.75rem}
+#hudChase{color:var(--gold);padding-top:4px;border-top:1px solid var(--line);margin-top:3px}
+#hudChase.chase-found{color:var(--green)}
 .run-meter{width:min(36vw,300px)}
 .run-meter>div{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .run-meter strong{font-size:.8rem}
@@ -71,7 +73,7 @@ progress::-moz-progress-bar{background:var(--gold)}
 .book-symbol{width:14px;height:16px;border-radius:2px;border:1.5px solid currentColor;border-left-width:4px;display:inline-block}
 kbd{display:inline-grid;place-items:center;min-width:18px;border:1px solid currentColor;border-radius:3px;font:inherit;font-size:.65rem;opacity:.8}
 #sideCue,#pickupToast,#hoverCard{position:absolute;z-index:5;background:#101626ed;border:1px solid #ffffff38;border-radius:7px;padding:7px 11px;font-size:.82rem;font-weight:750;pointer-events:none;box-shadow:0 4px 18px #02040c85}
-#sideCue{left:50%;top:21%;transform:translateX(-50%);color:var(--gold)}
+#sideCue{left:50%;top:21%;transform:translateX(-50%);color:var(--gold);width:max-content;max-width:85vw;text-align:center}
 #pickupToast{bottom:84px;left:50%;transform:translateX(-50%);color:var(--gold);max-width:80%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #hoverCard{position:fixed;z-index:2;color:var(--ink);white-space:nowrap}
 #hoverCard small{color:#d9cfd3}
@@ -114,7 +116,8 @@ kbd{display:inline-grid;place-items:center;min-width:18px;border:1px solid curre
 .review-card small{font-size:.73rem;margin-top:3px;color:#d4d3dc}
 .review-card .verdict{margin-top:7px;font-weight:850;color:var(--red);line-height:1.25}
 .review-card .good{color:var(--green)}
-.review-card .vintage-score{color:var(--gold)}
+.review-card .vintage-score,.review-card .sir-score{color:var(--gold)}
+#resultChase{margin:12px 0 0;padding:8px 10px;border:1px solid #ffdc5960;border-radius:8px;color:var(--gold);font-size:.82rem;font-weight:720}
 .result-actions,.dialog-actions{display:flex;gap:8px;flex-wrap:wrap}
 dialog{max-width:min(92vw,490px);max-height:90dvh;border:1px solid #b4bed948;background:#1b2230;color:var(--ink);border-radius:14px;padding:0}
 dialog::backdrop{background:#080c17c9}
@@ -125,6 +128,7 @@ dialog::backdrop{background:#080c17c9}
 #collectionGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(95px,1fr));gap:8px;margin-top:12px}
 .collection-card{display:grid;gap:4px;padding:6px;border-radius:8px;background:#292f40;font-size:.76rem;align-content:start}
 .collection-card small{color:#c8cbd6;font-size:.69rem}
+.collection-badge{color:var(--gold);font-size:.68rem;font-weight:800}
 .collection-card button{padding:5px;min-height:32px;font-size:.69rem}
 .art-picker{font-size:.84rem;color:#d3d1db;line-height:1.45}
 #error{position:fixed;bottom:0;left:0;right:0;z-index:20;padding:13px;background:#592e33}
@@ -151,7 +155,7 @@ h1{font-size:clamp(2.7rem,11vw,5.3rem);line-height:.91}
 .tools .utility{font-size:.71rem;padding:6px 8px;min-height:34px}
 .objective{min-width:0;max-width:48vw;padding:7px 8px}
 .objective>strong{font-size:.95rem}
-.objective>span:last-child{font-size:.68rem}
+#hudBrief,#hudChase{font-size:.68rem}
 .run-meter{padding:7px 8px}
 #pauseBtn{padding:7px 8px;font-size:.73rem;min-height:34px}
 .hud-bottom{padding-bottom:max(10px,env(safe-area-inset-bottom))}
@@ -191,6 +195,12 @@ h1{font-size:clamp(3rem,8vw,5rem)}
 .brief-heading .chapter{margin:0 0 6px;font-size:.7rem;color:var(--gold)}
 .brief-content #briefGoal{font-size:1.06rem;color:#f5eee3;margin:13px 0 10px}
 .brief-content #briefGrade{font-size:.82rem;color:var(--blue);margin:0 0 13px}
+#briefChase{display:grid;grid-template-columns:42px 1fr;align-items:center;gap:10px;margin:0 0 12px;padding:8px 10px;
+  background:#ffdc590b;border:1px solid #ffdc5952;border-radius:8px}
+#briefChaseArt img{display:block;width:100%;height:auto;border-radius:4px}
+#briefChase h3{margin:0 0 3px;color:var(--gold);font-size:.7rem}
+#briefChase strong{font-size:.88rem}
+#briefChase p{margin:3px 0 0;font-size:.75rem;line-height:1.3}
 #resultGradeTarget{color:var(--blue)}
 #briefTips h3{font-size:.89rem;margin:0 0 7px}
 #briefCards{display:grid;grid-template-columns:repeat(var(--brief-columns,3),minmax(0,1fr));gap:8px}

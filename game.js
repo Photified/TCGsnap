@@ -13,12 +13,13 @@ function loadProgress() {
     return {
       unlocked:Math.max(0,Math.min(data.shows.length-1,Number(saved?.unlocked)||0)),
       owned:Array.isArray(saved?.owned)?saved.owned:[],
+      chaseBadges:Array.isArray(saved?.chaseBadges)?saved.chaseBadges:[],
       best:saved?.best&&typeof saved.best==="object"?saved.best:{},
       live:Array.isArray(saved?.live)?saved.live:[],
       sound:saved?.sound!==false
     };
   } catch {
-    return {unlocked:0,owned:[],best:{},live:[],sound:true};
+    return {unlocked:0,owned:[],chaseBadges:[],best:{},live:[],sound:true};
   }
 }
 const save=loadProgress();
@@ -33,6 +34,7 @@ for(const card of save.live) {
   }
 }
 const owned=new Set(save.owned.filter(id=>data.byId.has(id)));
+const chaseBadges=new Set(save.chaseBadges.filter(id=>owned.has(id)));
 let showIndex=0, route=null, run=null, mode="menu", isRaised=false;
 let ready=false, prepared=null, briefController=null, photoSaving=false;
 const lastChallenge=new Map();
@@ -41,6 +43,7 @@ let turnOffset=0, pitchOffset=0, followUntil=0, mouse=null, activePointer=null;
 
 function persist() {
   save.owned=[...owned];
+  save.chaseBadges=[...chaseBadges];
   save.live=[...savedLive.values()];
   try { localStorage.setItem(saveKey,JSON.stringify(save)); } catch {}
 }
@@ -143,7 +146,8 @@ function startRun(plan) {
   if(!ready || !plan || plan.showIndex!==showIndex) return;
   route=scene.setShow(showIndex,plan.stock);
   mode="run";
-  run={picks:Array(plan.challenge.slots).fill(null),newlyOwned:new Set(),elapsed:0,length:show().vendors*show().seconds,session:plan.challenge,gradeTarget:plan.gradeTarget,lastBooth:-1,pan:null};
+  run={picks:Array(plan.challenge.slots).fill(null),newlyOwned:new Set(),elapsed:0,length:show().vendors*show().seconds,
+    session:plan.challenge,chase:plan.chase,gradeTarget:plan.gradeTarget,lastBooth:-1,pan:null};
   Object.assign(scene.camera,{x:0,y:1.66,z:0,yaw:.45,pitch:.29});
   lastStep=0;
   turnOffset=0;
@@ -170,11 +174,17 @@ function startRun(plan) {
   playTone("start");
 }
 function refreshSlots() {
-  const {session,picks}=run;
+  const {session,picks,chase}=run;
   const label=`${picks.filter(Boolean).length} of ${session.slots} slots filled`;
   $("slotCount").textContent=label;
   $("binderSlots").textContent=label;
   $("slotDots").replaceChildren(...picks.map(card=>el("i",undefined,card?"filled":"")));
+  $("hudChase").hidden=!chase;
+  if(chase) {
+    const kept=picks.some(pick=>pick?.face.id===chase.id);
+    $("hudChase").classList.toggle("chase-found",kept);
+    $("hudChase").textContent=`${kept?"Chase found":"Chase"} · ${chase.name} · ${chase.printing}`;
+  }
   if(isRaised) renderBook();
   return label;
 }
@@ -261,7 +271,7 @@ function discard(slot) {
 function review() {
   if(mode!=="run") return;
   mode="results";
-  const {session,picks}=run;
+  const {session,picks,chase}=run;
   const seen=new Set();
   const verdicts=Array.from({length:session.slots},(_,i) => data.testPick(session,picks[i],seen));
   const matching=verdicts.filter(item=>item.points).length;
@@ -275,6 +285,9 @@ function review() {
   const advance=complete&&showIndex<data.shows.length-1;
   const unlocked=advance&&showIndex===save.unlocked;
   if(unlocked) save.unlocked++;
+  const chaseComplete=chase&&seen.has(chase.id);
+  const newBadge=chaseComplete&&!chaseBadges.has(chase.id);
+  if(chaseComplete) chaseBadges.add(chase.id);
   persist();
   setBinder(false);
   $("hud").hidden=true;
@@ -292,12 +305,15 @@ function review() {
   $("unlock").textContent=unlocked?`${data.shows[showIndex+1].name} unlocked`:
     complete&&showIndex===2?"Card show circuit complete":"";
   $("nextBtn").hidden=!advance;
+  $("resultChase").hidden=!chaseComplete;
+  if(chaseComplete) $("resultChase").textContent=`${newBadge?"Chase badge earned":"Chase complete"} · ${chase.name} · ${chase.printing}`;
   const rows=verdicts.map((verdict,i) => {
     const box=el("article",undefined,"review-card"), item=picks[i];
     if(item) {
       const {face}=item;
+      const rarity=data.sirBonus(face)?"Special Illustration Rare":face.printedRarity||data.rarityText[face.rarity];
       box.append(faceImage(face),el("strong",face.name),el("small",face.printing),
-        el("small",`${face.types?.length?face.types.join(" / "):face.type} · ${face.printedRarity || data.rarityText[face.rarity]}`));
+        el("small",`${face.types?.length?face.types.join(" / "):face.type} · ${rarity}`));
 
     } else {
       box.append(el("div",`Slot ${i+1}`,"review-empty"));
@@ -305,10 +321,11 @@ function review() {
     box.append(el("small",verdict.points?`${verdict.label} · +${verdict.points}`:verdict.label,
       verdict.points?"verdict good":"verdict"));
     if(verdict.vintage) box.append(el("small",`Includes +${verdict.vintage} vintage`,"vintage-score"));
+    if(verdict.sir) box.append(el("small",`Includes +${verdict.sir} SIR`,"sir-score"));
     return box;
   });
   $("reviews").replaceChildren(...rows);
-  $("status").textContent=`Grade ${grade}. ${matching} of ${session.slots} slots met the challenge. ${score} points.`;
+  $("status").textContent=`Grade ${grade}. ${matching} of ${session.slots} slots met the challenge. ${score} points.${newBadge?" Chase badge earned.":""}`;
   $("retryBtn").focus({preventScroll:true});
   playTone(complete?"success":"end");
 }
@@ -371,7 +388,9 @@ function tick(time) {
   if(booth.index!==run.lastBooth) {
     run.lastBooth=booth.index;
     $("routeCount").textContent=`${index+1} / ${route.stations.length}`;
-    $("sideCue").textContent=booth.side>0?`${booth.name}  ›`:`‹  ${booth.name}`;
+    const specialty=data.vendorSpecialties[booth.name];
+    const label=specialty?`${booth.name} · ${specialty}`:booth.name;
+    $("sideCue").textContent=booth.side>0?`${label}  ›`:`‹  ${label}`;
     $("turnL").setAttribute("aria-pressed",String(booth.side<0));
     $("turnR").setAttribute("aria-pressed",String(booth.side>0));
   }
@@ -477,6 +496,7 @@ function renderCollection() {
     image.loading="lazy";
     if(!image.getAttribute("src")) missing.push([card,image]);
     tile.append(image,el("strong",card.name),el("small",card.printing));
+    if(chaseBadges.has(card.id)) tile.append(el("span","Chase badge","collection-badge"));
     return tile;
   }));
   let index=0;
@@ -601,7 +621,13 @@ function successfulBrief(plan) {
   }
   $("briefGrade").textContent=`Fill the binder and score ${fmt.format(plan.gradeTarget)} points to earn an A.`;
   $("briefGrade").hidden=false;
-  renderBriefTips(plan.favorites);
+  const chase=plan.chase;
+  $("briefChase").hidden=!chase;
+  if(chase) {
+    $("briefChaseArt").replaceChildren(faceImage(chase));
+    $("briefChaseCard").textContent=`${chase.name} · ${chase.printing}`;
+  }
+  renderBriefTips(plan.favorites.filter(card=>card.id!==chase?.id));
 }
 function openBrief(retry=false) {
   if(!ready||$("briefDialog").open) return;
@@ -617,6 +643,7 @@ function openBrief(retry=false) {
   const availability=showIndex>0?` ${challenge.stock} matching cards on the floor.`:"";
   $("briefGoal").textContent=`${challenge.brief}.${availability}`;
   $("briefGrade").hidden=true;
+  $("briefChase").hidden=true;
   $("briefStart").disabled=true;
   $("briefProgress").removeAttribute("value");
   $("briefStatus").textContent="Opening the Pokémon TCG catalog…";
@@ -659,6 +686,11 @@ function sampledPool(cards,index,challenge,favorites,limit,random) {
       if(included.size>=limit) break;
       add(card);
     }
+  }
+  const specialtyQuota=Math.ceil(limit*.075);
+  for(const matchesSpecialty of Object.values(data.specialties)) {
+    const options=shuffled.filter(card=>!data.fits(challenge,card)&&matchesSpecialty(card));
+    for(const card of options.slice(0,specialtyQuota)) add(card);
   }
   for(const card of shuffled) {
     if(included.size>=limit) break;
@@ -736,8 +768,9 @@ async function prepareRun(index,challenge,signal) {
     const available=loaded.map(entry=>entry.card);
     const featured=favorites.filter(card=>entries.has(card.id));
     const stock=data.makeStock(index,available,challenge,featured,seed);
+    const chase=data.chooseChase(challenge,stock,seed,chaseBadges);
     scene.useArt(loaded);
-    prepared={showIndex:index,challenge,favorites:featured,stock,gradeTarget:data.gradeTarget(challenge,stock),message:cachedOnly?`Ready with ${available.length} saved printings.`:
+    prepared={showIndex:index,challenge,favorites:featured,stock,chase,gradeTarget:data.gradeTarget(challenge,stock),message:cachedOnly?`Ready with ${available.length} saved printings.`:
       `Ready · ${available.length} distinct printings from the ${live?"TCGdex":"built-in"} catalog.`};
     if(mode==="menu") {
       route=scene.setShow(index,stock);

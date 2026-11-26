@@ -10,17 +10,28 @@ const BINDER_DATA = (() => {
   const rarityText = {1:"Standard",2:"Rare",3:"Showpiece"};
   const points = {1:100,2:150,3:220};
   const scoringYear=new Date().getUTCFullYear();
+  const specialIllustration=/^(?:special[\s-]+illustration(?:[\s-]+rare)?|sir)$/i;
+  const confirmedSirs=new Set(cards.filter(card=>specialIllustration.test(card.printedRarity)).map(card=>card.id));
+
+  function releaseYear(card) {
+    const setId=card.setId || card.id.slice(0,card.id.lastIndexOf("-"));
+    return card.releaseYear || BINDER_SET_RELEASE_YEARS[setId];
+  }
 
   function vintageBonus(card) {
-    const setId=card.setId || card.id.slice(0,card.id.lastIndexOf("-"));
-    const year=card.releaseYear || BINDER_SET_RELEASE_YEARS[setId];
+    const year=releaseYear(card);
     if(!year) return 0;
     const age=Math.max(0,scoringYear-year-3);
     return 5*Math.round(Math.min(180,4*age**1.18)/5);
   }
 
+  function sirBonus(card) {
+    return confirmedSirs.has(card.id)||specialIllustration.test(card.printedRarity?.trim())?50:0;
+  }
+
   function cardPoints(card) {
-    return points[card.rarity]+vintageBonus(card);
+    const sir=sirBonus(card);
+    return points[sir?3:card.rarity]+vintageBonus(card)+sir;
   }
 
   const shows = [
@@ -55,6 +66,27 @@ const BINDER_DATA = (() => {
         {id:"charizard-hunt",name:"Charizard Hunt",brief:"Four distinct Charizard printings",kind:"name",target:"Charizard",slots:4,stock:8,icon:"✹",color:"#ff9b7a"}
       ]}
   ];
+  const vendorSpecialties={
+    "Kanto Corner":"Vintage", "Trade Table":"Promos", "Foil House":"Full Arts",
+    "Holo Exchange":"Vintage", "Night Market":"Vintage", "Prism Cards":"Full Arts", "Lobby Trades":"Promos",
+    "Silver Cases":"Vintage", "Archive Singles":"Vintage", "Full Art House":"Full Arts", "Prize Corner":"Promos",
+    "Crystal Cards":"Full Arts"
+  };
+  const specialties={
+    Vintage(card) {
+      const year=releaseYear(card);
+      return year>0&&year<=2016;
+    },
+    "Full Arts"(card) {
+      const rarity=card.printedRarity || "";
+      const setId=card.setId || card.id.slice(0,card.id.lastIndexOf("-"));
+      return sirBonus(card)>0 || /illustration|full art|^rare ultra$|trainer gallery|galarian gallery/i.test(rarity)
+        || (/^ultra rare$/i.test(rarity)&&/^(sv|me)/.test(setId));
+    },
+    Promos(card) {
+      return /\bpromo\b/i.test(card.printedRarity) || /\bpromos?\b/i.test(card.set);
+    }
+  };
   function rng(seed) {
     return () => {
       seed = (Math.imul(1664525,seed) + 1013904223) >>> 0;
@@ -98,15 +130,21 @@ const BINDER_DATA = (() => {
     const ranked=[...matches].sort((a,b)=>cardPoints(b)-cardPoints(a));
     const ids=new Set(matches.map(card=>card.id));
     const planned=new Map();
+    const reserveNonSirs=matches.filter(card=>!sirBonus(card)).length>=challenge.slots;
+    let sirCount=0;
     for(const card of [...favorites,ranked[0],ranked[ranked.length-1],...matches]) {
-      if(ids.has(card.id)&&!planned.has(card.id)) planned.set(card.id,card);
+      if(!ids.has(card.id)||planned.has(card.id)) continue;
+      const isSir=Boolean(sirBonus(card));
+      if(isSir&&reserveNonSirs&&sirCount>=challenge.stock-challenge.slots) continue;
+      planned.set(card.id,card);
+      if(isSir) sirCount++;
       if(planned.size===challenge.stock) break;
     }
     return [...planned.values()];
   }
 
   function makeStock(showIndex,pool,challenge,favorites,seed) {
-    const {vendors,count}=shows[showIndex];
+    const {vendors,count,names,altNames}=shows[showIndex];
     const random=rng(seed);
     const booths=Array.from({length:vendors*2},()=>Array(count).fill(null));
     const targets=selectTargets(shuffle(pool,random),challenge,favorites);
@@ -124,8 +162,7 @@ const BINDER_DATA = (() => {
     const filler=shuffle(challenge.kind==="type"?[...otherCards,...targets]:otherCards,random);
     const visits=new Map(targets.map(card=>[card.id,1]));
     const boothIds=booths.map(booth=>new Set(booth.filter(Boolean).map(card=>card.id)));
-    for(const [i,booth] of booths.entries()) {
-      const present=boothIds[i];
+    function compareFor(i) {
       const opposite=boothIds[i^1];
       const prev=boothIds[i-2];
       const next=boothIds[i+2];
@@ -134,9 +171,26 @@ const BINDER_DATA = (() => {
       const nearby=card=>6*Number(opposite.has(card.id))
         +2*Number(prev?.has(card.id)||next?.has(card.id)||false)
         +Number(previousAlongSide?.has(card.id)||nextAlongSide?.has(card.id)||false);
-      const compare=(a,b)=>nearby(a)-nearby(b) || (visits.get(a.id)||0)-(visits.get(b.id)||0);
+      return (a,b)=>nearby(a)-nearby(b) || (visits.get(a.id)||0)-(visits.get(b.id)||0);
+    }
+    for(const [i,booth] of booths.entries()) {
+      const specialty=vendorSpecialties[(i%2===0?names:altNames)[Math.floor(i/2)]];
+      if(!specialty) continue;
+      const present=boothIds[i],opposite=boothIds[i^1];
+      const frontSlots=shuffle(booth.slice(0,12).flatMap((card,index)=>card?[]:[index]),random).slice(0,6);
+      const display=filler.filter(card=>!present.has(card.id)&&!opposite.has(card.id)&&specialties[specialty](card))
+        .sort(compareFor(i)).slice(0,frontSlots.length);
+      display.forEach((card,index)=>{
+        booth[frontSlots[index]]=card;
+        present.add(card.id);
+        visits.set(card.id,(visits.get(card.id)||0)+1);
+      });
+    }
+    for(const [i,booth] of booths.entries()) {
+      const present=boothIds[i];
+      const compare=compareFor(i);
       const distinct=filler.filter(card=>!present.has(card.id)).sort(compare);
-      const slots=shuffle(booth.flatMap((card,i)=>card?[]:[i]),random);
+      const slots=shuffle(booth.flatMap((card,index)=>card?[]:[index]),random);
       let repeats;
       slots.forEach((slot,i)=>{
         let card=distinct[i];
@@ -154,17 +208,29 @@ const BINDER_DATA = (() => {
   }
 
   function gradeTarget(challenge,stock) {
-    const values=new Map();
+    const matches=new Map();
     for(const booth of stock) {
       for(const card of booth) {
-        if(fits(challenge,card)) values.set(card.id,cardPoints(card));
+        if(fits(challenge,card)) matches.set(card.id,card);
       }
     }
-    const sorted=[...values.values()].sort((a,b)=>a-b);
+    const sorted=[...matches.values()].sort((a,b)=>cardPoints(a)-cardPoints(b));
     const sum=values=>values.reduce((total,value)=>total+value,0);
-    const low=sum(sorted.slice(0,challenge.slots));
-    const high=sum(sorted.slice(-challenge.slots));
-    return Math.ceil((low+(high-low)*.8)/5)*5;
+    const low=sum(sorted.slice(0,challenge.slots).map(cardPoints));
+    const high=sum(sorted.slice(-challenge.slots).map(cardPoints));
+    const target=Math.ceil((low+(high-low)*.8)/5)*5;
+    const withoutSirs=sorted.filter(card=>!sirBonus(card)).slice(-challenge.slots);
+    return withoutSirs.length===challenge.slots?Math.min(target,sum(withoutSirs.map(cardPoints))):target;
+  }
+
+  function chooseChase(challenge,stock,seed,badges) {
+    if(seed%2!==0) return null;
+    const matches=new Map();
+    for(const card of stock.flat()) {
+      if(!badges.has(card.id)&&fits(challenge,card)&&cardPoints(card)>=220) matches.set(card.id,card);
+    }
+    const options=[...matches.values()].sort((a,b)=>cardPoints(b)-cardPoints(a)).slice(0,3);
+    return options[Math.floor(rng(seed^0x536e6170)()*options.length)]??null;
   }
 
   function letterGrade(matching,slots,score,target) {
@@ -180,7 +246,7 @@ const BINDER_DATA = (() => {
     if(!fits(challenge,card)) return {label:`Needs ${challenge.target}`,points:0};
     if(seen.has(card.id)) return {label:"Duplicate printing",points:0};
     seen.add(card.id);
-    return {label:"Fits the brief",points:cardPoints(card),vintage:vintageBonus(card)};
+    return {label:"Fits the brief",points:cardPoints(card),vintage:vintageBonus(card),sir:sirBonus(card)};
   }
-  return {cards,byId,shows,rarityText,cardPoints,vintageBonus,rng,shuffle,fits,featured,selectTargets,makeStock,gradeTarget,letterGrade,testPick};
+  return {cards,byId,shows,rarityText,vendorSpecialties,specialties,cardPoints,vintageBonus,sirBonus,rng,shuffle,fits,featured,selectTargets,makeStock,gradeTarget,chooseChase,letterGrade,testPick};
 })();

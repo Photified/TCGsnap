@@ -31,11 +31,12 @@ const CARD_SOURCE = (() => {
     const {id,name}=item;
     const types=Array.isArray(item.types)?item.types.filter(Boolean):[];
     const type=types[0]||item.category;
-    const printedRarity=item.rarity||"";
+    const printedRarity=item.rarity||known?.printedRarity||"";
     const set=item.set.name,number=item.localId,setId=item.set.id;
     const releaseYear=setYears.get(setId);
     const species=name==="Magikarp"?"Magikarp":/^Mewtwo(?:$|[ -])/i.test(name)?"Mewtwo":name;
-    return {id,name,type,types,set,setId,releaseYear,number,printedRarity,species,rarity:rarityTier(printedRarity),
+    const rarity=data.sirBonus({id,printedRarity})?3:rarityTier(printedRarity);
+    return {id,name,type,types,set,setId,releaseYear,number,printedRarity,species,rarity,
       printing:`${set} #${number}`,images:known&&data.cards.includes(known)?known.images:[`${item.image}/low.webp`]};
   }
 
