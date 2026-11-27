@@ -25,7 +25,9 @@ button:disabled{cursor:default}
 h1,h2,p{margin:0}
 h1{font-size:clamp(4.4rem,8vw,8.5rem);font-weight:1000;line-height:.78;letter-spacing:-.088em;text-transform:uppercase;text-shadow:0 4px 52px #0b1021a0;font-style:italic;margin-left:-.05em}
 .title-snap{display:block;color:var(--hot);margin-top:.10em;letter-spacing:-.073em}
-.intro p{color:#eeebe9;max-width:410px;margin-top:27px;line-height:1.6;font-size:1rem;text-shadow:0 2px 8px #080b14}
+.intro p{color:#eeebe9;max-width:420px;text-shadow:0 2px 8px #080b14}
+.game-goal{margin-top:24px;font-size:1.25rem;font-weight:780;line-height:1.35}
+.game-how{margin-top:8px;font-size:.96rem;line-height:1.5}
 .choices-pane{background:#141e33f5;border:1px solid #8aa9e85c;border-radius:18px;box-shadow:0 14px 60px #070a1375;padding:clamp(15px,2vw,24px)}
 .choices-heading{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:14px}
 h2{font-size:1.55rem;line-height:1.15;letter-spacing:-.025em}
@@ -56,6 +58,11 @@ h2{font-size:1.55rem;line-height:1.15;letter-spacing:-.025em}
 .run-meter{width:min(36vw,300px)}
 .run-meter>div{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .run-meter strong{font-size:.8rem}
+.run-tools{flex:none;display:grid;justify-items:stretch;gap:6px}
+#slowBtn{min-width:112px;border-color:#ffdc5970;color:var(--gold)}
+#slowBtn>span{margin-left:0;color:inherit}
+#slowBtn.slowing{opacity:1;background:var(--gold);border-color:var(--gold);color:#241e1b}
+#slowBtn:disabled:not(.slowing){opacity:.55}
 progress{appearance:none;height:5px;width:100%;margin-top:5px;border:0;display:block;background:#374156;border-radius:9px;overflow:hidden}
 progress::-webkit-progress-bar{background:#374156}
 progress::-webkit-progress-value{background:var(--gold)}
@@ -145,7 +152,8 @@ dialog::backdrop{background:#080c17c9}
 @media(max-width:750px){
 .menu-content{grid-template-columns:1fr;align-content:center;gap:21px;padding-top:17px;padding-bottom:18px}
 .menu{background:linear-gradient(105deg,#0a1020ec,#0a1020c7),linear-gradient(0deg,#090e18e8 0%,transparent 62%,#090e18a0 100%)}
-.intro p{margin-top:12px;font-size:.9rem;line-height:1.4}
+.game-goal{margin-top:12px;font-size:1.08rem}
+.game-how{font-size:.9rem;line-height:1.4}
 .chapter{margin-bottom:7px;font-size:.71rem}
 h1{font-size:clamp(2.7rem,11vw,5.3rem);line-height:.91}
 .title-snap{display:inline;margin-left:.08em}
@@ -166,7 +174,8 @@ h1{font-size:clamp(2.7rem,11vw,5.3rem);line-height:.91}
 .objective>strong{font-size:.95rem}
 #hudBrief,#hudChase{font-size:.68rem}
 .run-meter{padding:7px 8px}
-#pauseBtn{padding:7px 8px;font-size:.73rem;min-height:34px}
+#pauseBtn,#slowBtn{padding:7px 8px;font-size:.73rem;min-height:37px}
+#slowBtn{min-width:77px}
 .hud-bottom{padding-bottom:max(10px,env(safe-area-inset-bottom))}
 .binder-btn{padding:8px;font-size:.78rem}
 kbd{display:none}
@@ -178,7 +187,7 @@ kbd{display:none}
 .topbar{padding-top:9px}
 .menu-content{grid-template-columns:1fr minmax(320px,380px);padding-block:4px;gap:30px}
 h1{font-size:clamp(3rem,8vw,5rem)}
-.intro p{margin-top:12px}
+.game-goal{margin-top:12px}
 .choices-pane{padding:12px}
 .choices-heading{margin-bottom:8px}
 .start{margin-top:8px;padding:8px}

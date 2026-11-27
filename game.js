@@ -7,6 +7,7 @@ const source = CARD_SOURCE;
 const fmt = new Intl.NumberFormat();
 const saveKey = "pokemon-binder-challenge-v1";
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const slowDuration = 5;
 function loadProgress() {
   try {
     const saved = JSON.parse(localStorage.getItem(saveKey));
@@ -147,7 +148,7 @@ function startRun(plan) {
   if(!ready || !plan || plan.showIndex!==showIndex) return;
   route=scene.setShow(showIndex,plan.stock,plan.vendorOrder);
   mode="run";
-  run={picks:Array(plan.challenge.slots).fill(null),newlyOwned:new Set(),elapsed:0,length:show().vendors*show().seconds,
+  run={picks:Array(plan.challenge.slots).fill(null),newlyOwned:new Set(),elapsed:0,sceneTime:0,slowRemaining:null,length:show().vendors*show().seconds,
     session:plan.challenge,chase:plan.chase,gradeTarget:plan.gradeTarget,lastBooth:-1,pan:null,swapCard:null};
   Object.assign(scene.camera,{x:0,y:1.66,z:0,yaw:.45,pitch:.29});
   lastStep=0;
@@ -171,6 +172,7 @@ function startRun(plan) {
   setBinder(true);
   $("progress").value=0;
   $("routeCount").textContent=`1 / ${show().vendors}`;
+  renderSlowDown();
   $("status").textContent=`Run started. ${run.session.brief}. ${run.session.slots} binder slots.`;
   playTone("start");
 }
@@ -380,6 +382,18 @@ function pause() {
   $("pauseDialog").returnValue="";
   $("pauseDialog").showModal();
 }
+function renderSlowDown() {
+  const remaining=run.slowRemaining;
+  $("slowBtn").disabled=remaining!==null;
+  $("slowBtn").classList.toggle("slowing",remaining>0);
+  $("slowLabel").textContent=remaining===null?"Slow Down":remaining>0?`Slow · ${Math.ceil(remaining)}s`:"Slow used";
+}
+function slowDown() {
+  if(mode!=="run"||$("pauseDialog").open||run.slowRemaining!==null) return;
+  run.slowRemaining=slowDuration;
+  renderSlowDown();
+  $("status").textContent="Walking at half speed for five seconds.";
+}
 function clamp(x,min,max) { return Math.max(min,Math.min(max,x)); }
 function wrapAngle(angle) { return Math.atan2(Math.sin(angle),Math.cos(angle)); }
 function stationIndex() {
@@ -423,7 +437,15 @@ function tick(time) {
   frameTime=time;
   requestAnimationFrame(tick);
   if(mode!=="run"||$("pauseDialog").open) return;
-  run.elapsed+=Math.min(delta,.35);
+  const walkingTime=Math.min(delta,.35);
+  const slowedTime=Math.min(walkingTime,run.slowRemaining??0);
+  run.elapsed+=walkingTime-slowedTime*.5;
+  run.sceneTime+=walkingTime;
+  if(run.slowRemaining>0) {
+    const before=Math.ceil(run.slowRemaining);
+    run.slowRemaining-=slowedTime;
+    if(Math.ceil(run.slowRemaining)!==before) renderSlowDown();
+  }
   const fraction=clamp(run.elapsed/run.length,0,1);
   scene.camera.z=fraction*route.end;
   const index=stationIndex();
@@ -465,7 +487,7 @@ function tick(time) {
   const canHover=mouse&&!activePointer&&!binderCovers(mouse.x,mouse.y);
   const highlighted=canHover?scene.hit(mouse.x,mouse.y):null;
   hover(highlighted);
-  scene.draw(highlighted,run.elapsed);
+  scene.draw(highlighted,run.sceneTime);
   if(fraction>=1) review();
 }
 
@@ -509,11 +531,14 @@ course.addEventListener("lostpointercapture",event => { if(activePointer?.id===e
 course.addEventListener("pointerleave",() => { mouse=null; });
 document.addEventListener("keydown",event => {
   if(mode!=="run"||$("pauseDialog").open) return;
-  if(["ArrowLeft","ArrowRight","KeyB","Escape","KeyP"].includes(event.code)) event.preventDefault();
+  const slowKey=event.code==="KeyS"&&!event.ctrlKey&&!event.metaKey&&!event.altKey;
+  if(slowKey||["ArrowLeft","ArrowRight","KeyB","Escape","KeyP"].includes(event.code)) event.preventDefault();
   if(["ArrowLeft","ArrowRight"].includes(event.code)&&!event.repeat) {
     steer(event.code==="ArrowLeft"?-1:1);
   } else if(event.code==="KeyB"&&!event.repeat) {
     setBinder(!isRaised);
+  } else if(slowKey&&!event.repeat) {
+    slowDown();
   } else if(["Escape","KeyP"].includes(event.code)&&!event.repeat) {
     if(event.code==="Escape"&&run.swapCard) cancelSwap();
     else pause();
@@ -527,6 +552,7 @@ $("cancelSwap").addEventListener("click",cancelSwap);
 $("turnL").addEventListener("click",() => steer(-1));
 $("turnR").addEventListener("click",() => steer(1));
 $("pauseBtn").addEventListener("click",pause);
+$("slowBtn").addEventListener("click",slowDown);
 $("pauseDialog").addEventListener("close",() => {
   if($("pauseDialog").returnValue==="quit") review();
 });

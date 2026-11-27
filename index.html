@@ -4,17 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101828">
-<meta name="description" content="Race through the card show and fill your challenge binder in one pass.">
+<meta name="description" content="Walk through a Pokémon card show and pick cards that fit your binder challenge before the walk ends.">
 <title>TCG Snap</title>
 <link rel="icon" href="./icons/icon-192.png?v=2">
 <link rel="apple-touch-icon" href="./icons/icon-192.png?v=2">
 <link rel="manifest" href="./manifest.webmanifest?v=4">
-<link rel="stylesheet" href="./style.css?v=11">
+<link rel="stylesheet" href="./style.css?v=12">
 <script src="./card-catalog.js?v=8" defer></script>
 <script src="./cards.js?v=12" defer></script>
 <script src="./card-source.js?v=7" defer></script>
 <script src="./scene.js?v=12" defer></script>
-<script src="./game.js?v=13" defer></script>
+<script src="./game.js?v=14" defer></script>
 </head>
 <body>
 <canvas id="course" aria-label="First-person card show aisle"></canvas>
@@ -29,14 +29,15 @@
     <section class="intro">
       <div class="chapter" id="chapter"></div>
       <h1>TCG <span class="title-snap">Snap</span></h1>
-      <p id="story"></p>
+      <p class="game-goal">Build a Pokémon binder in one walk through a card show.</p>
+      <p class="game-how">You move past the vendor tables automatically. Tap or click cards that fit your challenge before you walk by. At the end, you get a grade for your binder.</p>
     </section>
     <section class="choices-pane" aria-labelledby="challengeTitle">
       <div class="choices-heading"><h2 id="challengeTitle">Choose a show</h2><span id="showTime"></span></div>
       <nav class="show-nav" id="showNav" aria-label="Card shows"></nav>
       <p id="showStock"></p>
-      <button class="primary start" id="startBtn">Get binder challenge</button>
-      <p class="menu-tip">The binder starts open. Every pickup fills one slot.</p>
+      <button class="primary start" id="startBtn">Get your binder challenge</button>
+      <p class="menu-tip" id="story"></p>
     </section>
   </div>
 </main>
@@ -45,7 +46,10 @@
   <div class="hud-top">
     <div class="objective"><span id="hudShow"></span><strong id="hudChallenge"></strong><span id="hudBrief"></span><span id="hudChase" hidden></span></div>
     <div class="run-meter"><div><span>ROUTE</span><strong id="routeCount"></strong></div><progress id="progress" max="1" value="0">0%</progress></div>
-    <button id="pauseBtn" class="utility">Pause</button>
+    <div class="run-tools">
+      <button id="pauseBtn" class="utility">Pause</button>
+      <button id="slowBtn" class="utility" type="button" title="Half speed for five seconds, once per run" aria-keyshortcuts="S"><span id="slowLabel">Slow Down</span> <kbd>S</kbd></button>
+    </div>
   </div>
   <div id="sideCue" hidden></div>
   <div id="pickupToast" hidden></div>
@@ -106,7 +110,7 @@
 <dialog id="pauseDialog">
   <form method="dialog" class="dialog-content">
     <h2>Run paused</h2>
-    <p>Drag to look in any direction. Use the arrows to switch booths. Click or tap a card to collect it. If your binder is full, choose a card in the binder to replace. You can also tap a binder card to discard it between swaps.</p>
+    <p>Drag to look in any direction. Use the arrows to switch booths. Use Slow Down once per run for five seconds at half speed. Click or tap a card to collect it. If your binder is full, choose a card in the binder to replace. You can also tap a binder card to discard it between swaps.</p>
     <div class="dialog-actions"><button class="primary" value="resume">Resume</button><button class="utility" value="quit">End run</button></div>
   </form>
 </dialog>
