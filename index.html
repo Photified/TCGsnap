@@ -11,10 +11,10 @@
 <link rel="manifest" href="./manifest.webmanifest?v=4">
 <link rel="stylesheet" href="./style.css?v=12">
 <script src="./card-catalog.js?v=8" defer></script>
-<script src="./cards.js?v=12" defer></script>
+<script src="./cards.js?v=13" defer></script>
 <script src="./card-source.js?v=7" defer></script>
 <script src="./scene.js?v=12" defer></script>
-<script src="./game.js?v=14" defer></script>
+<script src="./game.js?v=15" defer></script>
 </head>
 <body>
 <canvas id="course" aria-label="First-person card show aisle"></canvas>
@@ -48,7 +48,7 @@
     <div class="run-meter"><div><span>ROUTE</span><strong id="routeCount"></strong></div><progress id="progress" max="1" value="0">0%</progress></div>
     <div class="run-tools">
       <button id="pauseBtn" class="utility">Pause</button>
-      <button id="slowBtn" class="utility" type="button" title="Half speed for five seconds, once per run" aria-keyshortcuts="S"><span id="slowLabel">Slow Down</span> <kbd>S</kbd></button>
+      <button id="slowBtn" class="utility" type="button" title="Walk at half speed for five seconds" aria-keyshortcuts="S"><span id="slowLabel">Slow Down</span> <kbd>S</kbd></button>
     </div>
   </div>
   <div id="sideCue" hidden></div>
@@ -110,7 +110,7 @@
 <dialog id="pauseDialog">
   <form method="dialog" class="dialog-content">
     <h2>Run paused</h2>
-    <p>Drag to look in any direction. Use the arrows to switch booths. Use Slow Down once per run for five seconds at half speed. Click or tap a card to collect it. If your binder is full, choose a card in the binder to replace. You can also tap a binder card to discard it between swaps.</p>
+    <p>Drag to look in any direction. Use the arrows to switch booths. Slow Down gives you five seconds at half speed. You get two uses at Local Trade Night and one at the other shows. Click or tap a card to collect it. If your binder is full, choose a card in the binder to replace. You can also tap a binder card to discard it between swaps.</p>
     <div class="dialog-actions"><button class="primary" value="resume">Resume</button><button class="utility" value="quit">End run</button></div>
   </form>
 </dialog>

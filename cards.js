@@ -35,7 +35,7 @@ const BINDER_DATA = (() => {
   }
 
   const shows = [
-    {name:"Local Trade Night",place:"The community hall",focus:"Type binders",count:54,vendors:6,seconds:10,shoppers:8,
+    {name:"Local Trade Night",place:"The community hall",focus:"Type binders",count:54,vendors:6,seconds:10,shoppers:8,slowCharges:2,
       story:"A local collector hands you an empty binder. Fill a page in one pass to earn a spot at the regional show.",
       names:["First Pull","Sleeve Shop","Kanto Corner","Trade Table","Binder Club","Last Call"],
       altNames:["Pocket Pulls","Foil House","Card Cabin","Rare & Ready","The Trainer Table","Print Club"],
@@ -46,7 +46,7 @@ const BINDER_DATA = (() => {
         {id:"fire",name:"Fire Type Binder",brief:"Six different Fire cards",kind:"type",target:"Fire",slots:6,stock:24,icon:"✹",color:"#ff9b7a"},
         {id:"psychic",name:"Psychic Type Binder",brief:"Six different Psychic cards",kind:"type",target:"Psychic",slots:6,stock:24,icon:"✦",color:"#c2a5fa"}
       ]},
-    {name:"Regional Expo",place:"The exhibition hall",focus:"Pokémon hunts",count:72,vendors:7,seconds:9,shoppers:14,
+    {name:"Regional Expo",place:"The exhibition hall",focus:"Pokémon hunts",count:72,vendors:7,seconds:9,shoppers:14,slowCharges:1,
       story:"The expo crew saw your binder. Track down four different printings of your assigned Pokémon to earn a convention pass.",
       names:["Expo Singles","Night Market","Wave Traders","The Card Bar","Rare Supply","Prism Cards","Lobby Trades"],
       altNames:["Holo Exchange","Route 25 Cards","Gold Leaf","Shiny Shelf","Indigo Trades","Card Atlas","Toploader Shop"],
@@ -56,7 +56,7 @@ const BINDER_DATA = (() => {
         {id:"eevee-hunt",name:"Eevee Hunt",brief:"Four distinct Eevee printings",kind:"name",target:"Eevee",slots:4,stock:8,icon:"✧",color:"#f5c490"},
         {id:"magikarp-hunt",name:"Magikarp Hunt",brief:"Four distinct Magikarp printings",kind:"name",target:"Magikarp",slots:4,stock:8,icon:"≋",color:"#9bdedc"}
       ]},
-    {name:"Grand Card Convention",place:"The main floor",focus:"Scarce Pokémon hunts",count:100,vendors:8,seconds:8,shoppers:22,
+    {name:"Grand Card Convention",place:"The main floor",focus:"Scarce Pokémon hunts",count:100,vendors:8,seconds:8,shoppers:22,slowCharges:1,
       story:"The convention floor is packed. Check both sides to find your target Pokémon and hunt down its highest-scoring printings.",
       names:["Main Stage","Silver Cases","Arcade Cards","The Holo Room","Card Society","Late Trade","Private Stock","The Vault"],
       altNames:["Crown Collectibles","Collectors Row","Full Art House","Prize Corner","Evolution Exchange","Crystal Cards","Archive Singles","Master Trade"],

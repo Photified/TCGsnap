@@ -146,9 +146,11 @@ function openMenu(index=showIndex) {
 }
 function startRun(plan) {
   if(!ready || !plan || plan.showIndex!==showIndex) return;
+  const venue=show();
   route=scene.setShow(showIndex,plan.stock,plan.vendorOrder);
   mode="run";
-  run={picks:Array(plan.challenge.slots).fill(null),newlyOwned:new Set(),elapsed:0,sceneTime:0,slowRemaining:null,length:show().vendors*show().seconds,
+  run={picks:Array(plan.challenge.slots).fill(null),newlyOwned:new Set(),elapsed:0,sceneTime:0,
+    slowCharges:venue.slowCharges,slowRemaining:0,length:venue.vendors*venue.seconds,
     session:plan.challenge,chase:plan.chase,gradeTarget:plan.gradeTarget,lastBooth:-1,pan:null,swapCard:null};
   Object.assign(scene.camera,{x:0,y:1.66,z:0,yaw:.45,pitch:.29});
   lastStep=0;
@@ -383,13 +385,15 @@ function pause() {
   $("pauseDialog").showModal();
 }
 function renderSlowDown() {
-  const remaining=run.slowRemaining;
-  $("slowBtn").disabled=remaining!==null;
-  $("slowBtn").classList.toggle("slowing",remaining>0);
-  $("slowLabel").textContent=remaining===null?"Slow Down":remaining>0?`Slow · ${Math.ceil(remaining)}s`:"Slow used";
+  const {slowCharges,slowRemaining}=run;
+  const active=slowRemaining>0;
+  $("slowBtn").disabled=active||slowCharges===0;
+  $("slowBtn").classList.toggle("slowing",active);
+  $("slowLabel").textContent=active?`Slow · ${Math.ceil(slowRemaining)}s`:slowCharges?`Slow Down ×${slowCharges}`:"Slow used";
 }
 function slowDown() {
-  if(mode!=="run"||$("pauseDialog").open||run.slowRemaining!==null) return;
+  if(mode!=="run"||$("pauseDialog").open||run.slowRemaining>0||run.slowCharges===0) return;
+  run.slowCharges--;
   run.slowRemaining=slowDuration;
   renderSlowDown();
   $("status").textContent="Walking at half speed for five seconds.";
@@ -438,7 +442,7 @@ function tick(time) {
   requestAnimationFrame(tick);
   if(mode!=="run"||$("pauseDialog").open) return;
   const walkingTime=Math.min(delta,.35);
-  const slowedTime=Math.min(walkingTime,run.slowRemaining??0);
+  const slowedTime=Math.min(walkingTime,run.slowRemaining);
   run.elapsed+=walkingTime-slowedTime*.5;
   run.sceneTime+=walkingTime;
   if(run.slowRemaining>0) {
