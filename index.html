@@ -9,12 +9,12 @@
 <link rel="icon" href="./icons/icon-192.png?v=2">
 <link rel="apple-touch-icon" href="./icons/icon-192.png?v=2">
 <link rel="manifest" href="./manifest.webmanifest?v=4">
-<link rel="stylesheet" href="./style.css?v=12">
+<link rel="stylesheet" href="./style.css?v=14">
 <script src="./card-catalog.js?v=8" defer></script>
 <script src="./cards.js?v=13" defer></script>
 <script src="./card-source.js?v=7" defer></script>
 <script src="./scene.js?v=12" defer></script>
-<script src="./game.js?v=15" defer></script>
+<script src="./game.js?v=16" defer></script>
 </head>
 <body>
 <canvas id="course" aria-label="First-person card show aisle"></canvas>
@@ -80,7 +80,8 @@
     <div class="score-line"><strong id="score"></strong><span id="resultGradeTarget"></span><span id="best"></span><span id="unlock"></span></div>
     <p id="resultChase" hidden></p>
     <div id="reviews" class="reviews"></div>
-    <div class="result-actions"><button id="retryBtn" class="primary">Retry challenge</button><button id="resultMenuBtn" class="utility">Show menu</button><button id="nextBtn" class="utility" hidden>Next show</button></div>
+    <div class="result-actions"><button id="saveCollectionBtn" class="primary" hidden>Save to collection</button><button id="retryBtn" class="utility">Retry challenge</button><button id="resultMenuBtn" class="utility">Show menu</button><button id="nextBtn" class="utility" hidden>Next show</button></div>
+    <p id="collectionSaveError" role="alert" hidden>Couldn’t save this page. Check that your browser allows local storage and try again.</p>
   </div>
 </section>
 <dialog id="briefDialog" aria-labelledby="briefTitle">
@@ -114,11 +115,22 @@
     <div class="dialog-actions"><button class="primary" value="resume">Resume</button><button class="utility" value="quit">End run</button></div>
   </form>
 </dialog>
-<dialog id="collectionDialog">
+<dialog id="collectionDialog" aria-labelledby="collectionTitle">
   <div class="dialog-content collection-content">
-    <div class="collection-heading"><div><h2>Your collection</h2><p id="collectionSummary"></p></div><button id="closeCollection" class="utility">Close</button></div>
+    <div class="collection-heading"><div><h2 id="collectionTitle">My Collection</h2><p id="collectionSummary"></p></div><button id="closeCollection" class="utility">Close</button></div>
+    <p id="collectionEmpty">After a run, choose Save to collection to add its binder page here.</p>
+    <section id="collectionBook" aria-labelledby="collectionPageTitle" hidden>
+      <header class="collection-page-head" aria-live="polite">
+        <h3 id="collectionPageTitle"></h3><p id="collectionPageMeta"></p>
+      </header>
+      <div id="collectionSpread" class="collection-spread"><div id="collectionLeft" class="collection-leaf"></div><div id="collectionRight" class="collection-leaf"></div></div>
+      <nav class="collection-pager" aria-label="Collection pages">
+        <button id="collectionPrev" class="utility" type="button">‹ Previous</button>
+        <span id="collectionPageNumber"></span>
+        <button id="collectionNext" class="utility" type="button">Next ›</button>
+      </nav>
+    </section>
     <details class="art-picker"><summary>Add your own card photos</summary><label for="artTarget">Choose a printing</label><select id="artTarget"></select><label for="artPicker">Choose a photo of the card front</label><input id="artPicker" type="file" accept="image/*"><span id="artStatus" aria-live="polite"></span></details>
-    <div id="collectionGrid"></div>
   </div>
 </dialog>
 <div id="status" class="sr-only" role="status"></div>

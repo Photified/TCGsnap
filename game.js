@@ -5,6 +5,8 @@ const data = BINDER_DATA;
 const scene = BinderScene;
 const source = CARD_SOURCE;
 const fmt = new Intl.NumberFormat();
+const collectionDate = new Intl.DateTimeFormat(undefined,{dateStyle:"medium"});
+const collectionPageSize = 6;
 const saveKey = "pokemon-binder-challenge-v1";
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const slowDuration = 5;
@@ -14,18 +16,23 @@ function loadProgress() {
     return {
       unlocked:Math.max(0,Math.min(data.shows.length-1,Number(saved?.unlocked)||0)),
       owned:Array.isArray(saved?.owned)?saved.owned:[],
+      legacyOwned:Array.isArray(saved?.legacyOwned)?saved.legacyOwned:null,
+      collectionPages:Array.isArray(saved?.collectionPages)?saved.collectionPages.filter(page=>
+        Array.isArray(page?.cards)&&page.cards.length>0&&page.cards.length<=collectionPageSize&&
+        typeof page.challenge==="string"&&typeof page.show==="string"&&Number.isFinite(new Date(page.date).getTime())&&
+        Number.isFinite(page.score)&&/^[ABCDF]$/.test(page.grade)):[],
       chaseBadges:Array.isArray(saved?.chaseBadges)?saved.chaseBadges:[],
       best:saved?.best&&typeof saved.best==="object"?saved.best:{},
       live:Array.isArray(saved?.live)?saved.live:[],
       sound:saved?.sound!==false
     };
   } catch {
-    return {unlocked:0,owned:[],chaseBadges:[],best:{},live:[],sound:true};
+    return {unlocked:0,owned:[],legacyOwned:null,collectionPages:[],chaseBadges:[],best:{},live:[],sound:true};
   }
 }
 const save=loadProgress();
 const builtIn=new Set(data.byId.keys());
-const savedLive=new Map();
+let savedLive=new Map();
 for(const card of save.live) {
   if(card?.id && typeof card.name==="string" && typeof card.printing==="string" &&
     Array.isArray(card.images) && card.images.length && card.images.every(url=>typeof url==="string"&&url.startsWith("https://assets.tcgdex.net/")) &&
@@ -34,19 +41,26 @@ for(const card of save.live) {
     data.byId.set(card.id,card);
   }
 }
-const owned=new Set(save.owned.filter(id=>data.byId.has(id)));
-const chaseBadges=new Set(save.chaseBadges.filter(id=>owned.has(id)));
+const legacyOwned=[...new Set(save.legacyOwned??save.owned)].filter(id=>data.byId.has(id));
+legacyOwned.sort((a,b)=>data.byId.get(a).name.localeCompare(data.byId.get(b).name)||a.localeCompare(b));
+let owned=new Set([...legacyOwned,...save.collectionPages.flatMap(page=>page.cards)].filter(id=>data.byId.has(id)));
+const chaseBadges=new Set(save.chaseBadges.filter(id=>typeof id==="string"));
 let showIndex=0, route=null, run=null, mode="menu", isRaised=false;
+let collectionIndex=0, collectionArt;
 let ready=false, prepared=null, briefController=null, photoSaving=false;
 const lastChallenge=new Map();
 let installEvent=null, audio, frameTime=0, toastTimer=0, lastStep=0;
 let manualLook=false, pitchOffset=0, followUntil=0, mouse=null, activePointer=null;
 
-function persist() {
-  save.owned=[...owned];
-  save.chaseBadges=[...chaseBadges];
-  save.live=[...savedLive.values()];
-  try { localStorage.setItem(saveKey,JSON.stringify(save)); } catch {}
+function persist(collectionPages=save.collectionPages,cardIds=owned,liveCards=savedLive) {
+  try {
+    localStorage.setItem(saveKey,JSON.stringify({
+      ...save,owned:[...cardIds],legacyOwned,collectionPages,chaseBadges:[...chaseBadges],live:[...liveCards.values()]
+    }));
+    return true;
+  } catch {
+    return false;
+  }
 }
 function show() { return data.shows[showIndex]; }
 function el(tag,text,className) {
@@ -149,7 +163,7 @@ function startRun(plan) {
   const venue=show();
   route=scene.setShow(showIndex,plan.stock,plan.vendorOrder);
   mode="run";
-  run={picks:Array(plan.challenge.slots).fill(null),newlyOwned:new Set(),elapsed:0,sceneTime:0,
+  run={picks:Array(plan.challenge.slots).fill(null),elapsed:0,sceneTime:0,
     slowCharges:venue.slowCharges,slowRemaining:0,length:venue.vendors*venue.seconds,
     session:plan.challenge,chase:plan.chase,gradeTarget:plan.gradeTarget,lastBooth:-1,pan:null,swapCard:null};
   Object.assign(scene.camera,{x:0,y:1.66,z:0,yaw:.45,pitch:.29});
@@ -264,27 +278,9 @@ function pick(card) {
 }
 function changeSlot(slot,card) {
   const previous=run.picks[slot];
+  if(previous) previous.taken=false;
   run.picks[slot]=card;
-  if(previous) {
-    previous.taken=false;
-    const {id}=previous.face;
-    if(run.newlyOwned.has(id)&&!run.picks.some(pick=>pick?.face.id===id)) {
-      owned.delete(id);
-      run.newlyOwned.delete(id);
-      if(savedLive.delete(id)) data.byId.delete(id);
-    }
-  }
-  if(card) {
-    card.taken=true;
-    const {id}=card.face;
-    if(!owned.has(id)) run.newlyOwned.add(id);
-    owned.add(id);
-    if(!builtIn.has(id)) {
-      savedLive.set(id,card.face);
-      data.byId.set(id,card.face);
-    }
-  }
-  persist();
+  if(card) card.taken=true;
   return refreshSlots();
 }
 function collectInSlot(slot,card) {
@@ -337,6 +333,12 @@ function review() {
   const newBadge=chaseComplete&&!chaseBadges.has(chase.id);
   if(chaseComplete) chaseBadges.add(chase.id);
   persist();
+  const saveButton=$("saveCollectionBtn");
+  saveButton.hidden=!picks.some(Boolean);
+  saveButton.disabled=false;
+  saveButton.textContent="Save to collection";
+  $("collectionSaveError").hidden=true;
+  run.collectionPage={challenge:session.name,show:show().name,grade,score,date:Date.now(),cards:picks.map(pick=>pick?.face.id??null)};
   setBinder(false);
   $("hud").hidden=true;
   $("hoverCard").hidden=true;
@@ -374,8 +376,36 @@ function review() {
   });
   $("reviews").replaceChildren(...rows);
   $("status").textContent=`Grade ${grade}. ${matching} of ${session.slots} slots met the challenge. ${score} points.${newBadge?" Chase badge earned.":""}`;
-  $("retryBtn").focus({preventScroll:true});
+  (saveButton.hidden?$("retryBtn"):saveButton).focus({preventScroll:true});
   playTone(complete?"success":"end");
+}
+function saveRunToCollection() {
+  if(mode!=="results"||!run.collectionPage||!run.picks.some(Boolean)) return;
+  const newOwned=new Set(owned);
+  const newLive=new Map(savedLive);
+  for(const pick of run.picks) {
+    if(!pick) continue;
+    const {face}=pick;
+    newOwned.add(face.id);
+    if(!builtIn.has(face.id)) newLive.set(face.id,face);
+  }
+  const pages=[run.collectionPage,...save.collectionPages];
+  if(!persist(pages,newOwned,newLive)) {
+    $("collectionSaveError").hidden=false;
+    return;
+  }
+  save.collectionPages=pages;
+  owned=newOwned;
+  savedLive=newLive;
+  for(const pick of run.picks) {
+    if(pick&&!builtIn.has(pick.face.id)) data.byId.set(pick.face.id,pick.face);
+  }
+  run.collectionPage=null;
+  $("collectionSaveError").hidden=true;
+  $("saveCollectionBtn").textContent="Saved to collection";
+  $("saveCollectionBtn").disabled=true;
+  $("collectionCount").textContent=owned.size;
+  $("status").textContent="Binder page saved to your collection.";
 }
 function pause() {
   if(mode!=="run"||$("pauseDialog").open) return;
@@ -561,6 +591,7 @@ $("pauseDialog").addEventListener("close",() => {
   if($("pauseDialog").returnValue==="quit") review();
 });
 $("retryBtn").addEventListener("click",()=>openBrief(true));
+$("saveCollectionBtn").addEventListener("click",saveRunToCollection);
 $("resultMenuBtn").addEventListener("click",() => openMenu());
 $("nextBtn").addEventListener("click",() => openMenu(showIndex+1));
 $("soundBtn").addEventListener("click",() => {
@@ -569,32 +600,64 @@ $("soundBtn").addEventListener("click",() => {
   updateSound();
   if(save.sound) playTone("pick");
 });
+function collectionPageCount() {
+  return save.collectionPages.length+Math.ceil(legacyOwned.length/collectionPageSize);
+}
 function renderCollection() {
-  const cards=[...owned].map(id=>data.byId.get(id)).filter(Boolean);
-  cards.sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
-  $("collectionSummary").textContent=cards.length?`${cards.length} unique printings from your runs.`:"Cards you grab on any run show up here.";
+  collectionArt?.abort();
+  const controller=new AbortController();
+  collectionArt=controller;
+  const {signal}=controller;
+  const count=collectionPageCount();
+  const bookmarks=chaseBadges.size?` · ${chaseBadges.size} chase ${chaseBadges.size===1?"badge":"badges"}`:"";
+  $("collectionSummary").textContent=`${owned.size} unique ${owned.size===1?"printing":"printings"}${bookmarks}`;
+  $("collectionBook").hidden=count===0;
+  $("collectionEmpty").hidden=count!==0;
+  if(!count) return;
+  const page=save.collectionPages[collectionIndex];
+  const legacyStart=(collectionIndex-save.collectionPages.length)*collectionPageSize;
+  const ids=page?.cards??legacyOwned.slice(legacyStart,legacyStart+collectionPageSize);
+  $("collectionPageTitle").textContent=page?.challenge??"Earlier cards";
+  $("collectionPageMeta").textContent=page?`${page.show} · ${collectionDate.format(new Date(page.date))} · Grade ${page.grade} · ${fmt.format(page.score)} pts`:"Cards collected before run pages were added.";
+  $("collectionPageNumber").textContent=`Page ${collectionIndex+1} of ${count}`;
+  $("collectionPrev").disabled=collectionIndex===0;
+  $("collectionNext").disabled=collectionIndex===count-1;
   const missing=[];
-  $("collectionGrid").replaceChildren(...cards.map(card => {
+  const size=page?ids.length:collectionPageSize;
+  const split=Math.ceil(size/2);
+  const slots=Array.from({length:split*2},(_,i)=>{
+    const card=data.byId.get(ids[i]);
+    if(!card) return el("div",undefined,"collection-card collection-empty-sleeve");
     const tile=el("article",undefined,"collection-card"), image=faceImage(card);
     image.loading="lazy";
     if(!image.getAttribute("src")) missing.push([card,image]);
     tile.append(image,el("strong",card.name),el("small",card.printing));
     if(chaseBadges.has(card.id)) tile.append(el("span","Chase badge","collection-badge"));
     return tile;
-  }));
+  });
+  $("collectionLeft").replaceChildren(...slots.slice(0,split));
+  $("collectionRight").replaceChildren(...slots.slice(split));
+  $("collectionSpread").style.setProperty("--collection-columns",split);
   let index=0;
   async function fillMissing() {
-    while($("collectionDialog").open&&index<missing.length) {
+    while(!signal.aborted&&$("collectionDialog").open&&index<missing.length) {
       const [card,image]=missing[index++];
-      if(!image.isConnected) continue;
-      const entry=await source.decodeScan(card);
+      const entry=await source.decodeScan(card,{signal});
       if(!entry) continue;
-      scene.rememberScan(card,entry.blob);
+      if(!signal.aborted&&image.isConnected) {
+        scene.rememberScan(card,entry.blob);
+        image.src=scene.cardFaces.get(card.id);
+      }
       entry.bitmap.close();
-      if(image.isConnected) image.src=scene.cardFaces.get(card.id);
     }
   }
   for(let i=0;i<Math.min(6,missing.length);i++) fillMissing().catch(()=>{});
+}
+function turnCollectionPage(direction) {
+  const index=collectionIndex+direction;
+  if(index<0||index>=collectionPageCount()) return;
+  collectionIndex=index;
+  renderCollection();
 }
 function renderArtTargets() {
   const cards=[...data.byId.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
@@ -605,11 +668,20 @@ function renderArtTargets() {
   }));
 }
 $("collectionBtn").addEventListener("click",() => {
+  collectionIndex=0;
   renderArtTargets();
   $("collectionDialog").showModal();
   renderCollection();
 });
 $("closeCollection").addEventListener("click",() => $("collectionDialog").close());
+$("collectionDialog").addEventListener("close",()=>collectionArt?.abort());
+$("collectionPrev").addEventListener("click",()=>turnCollectionPage(-1));
+$("collectionNext").addEventListener("click",()=>turnCollectionPage(1));
+$("collectionDialog").addEventListener("keydown",event=>{
+  if(event.target.closest("input,select")||!["ArrowLeft","ArrowRight"].includes(event.code)) return;
+  event.preventDefault();
+  turnCollectionPage(event.code==="ArrowLeft"?-1:1);
+});
 
 function openPhotoDB() {
   return new Promise((resolve,reject) => {

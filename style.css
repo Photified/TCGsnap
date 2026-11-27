@@ -135,17 +135,35 @@ kbd{display:inline-grid;place-items:center;min-width:18px;border:1px solid curre
 .review-card .vintage-score,.review-card .sir-score{color:var(--gold)}
 #resultChase{margin:12px 0 0;padding:8px 10px;border:1px solid #ffdc5960;border-radius:8px;color:var(--gold);font-size:.82rem;font-weight:720}
 .result-actions,.dialog-actions{display:flex;gap:8px;flex-wrap:wrap}
+#saveCollectionBtn:disabled{background:#233b35;border-color:#548269;color:var(--green);box-shadow:none}
+#collectionSaveError{margin-top:10px;color:var(--red);font-size:.83rem}
 dialog{max-width:min(92vw,490px);max-height:90dvh;border:1px solid #b4bed948;background:#1b2230;color:var(--ink);border-radius:14px;padding:0}
 dialog::backdrop{background:#080c17c9}
 .dialog-content{padding:20px}
 .dialog-content p{color:#d4d5e0;line-height:1.5;margin:9px 0 16px}
-#collectionDialog{width:min(94vw,700px);max-width:94vw}
+#collectionDialog{width:min(94vw,760px);max-width:94vw}
 .collection-heading{display:flex;justify-content:space-between;align-items:start;gap:12px}
-#collectionGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(95px,1fr));gap:8px;margin-top:12px}
-.collection-card{display:grid;gap:4px;padding:6px;border-radius:8px;background:#292f40;font-size:.76rem;align-content:start}
-.collection-card small{color:#c8cbd6;font-size:.69rem}
-.collection-badge{color:var(--gold);font-size:.68rem;font-weight:800}
-.collection-card button{padding:5px;min-height:32px;font-size:.69rem}
+.collection-heading #collectionSummary{margin:5px 0 0;font-size:.82rem}
+.collection-content .art-picker{margin-top:14px}
+#collectionBook{margin-top:15px}
+.collection-page-head{padding:11px 12px;background:#24344e;border:1px solid #abc4fb35;border-radius:9px 9px 0 0}
+.collection-page-head h3{margin:0;font-size:1.08rem}
+.collection-page-head #collectionPageMeta{margin:4px 0 0;font-size:.76rem}
+.collection-spread{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:10px;
+  border:1px solid #a86855;border-radius:0 0 10px 10px;background:linear-gradient(90deg,#864739 0%,#6e3a35 47%,#3c252a 50%,#793c32 53%,#98533f 100%)}
+.collection-leaf{display:grid;grid-template-columns:repeat(var(--collection-columns),minmax(0,1fr));gap:6px;
+  padding:8px;background:linear-gradient(90deg,#f2e6c9,#fff3d4 92%,#c5b18d);border-radius:5px;color:#3e3029}
+.collection-leaf+ .collection-leaf{background:linear-gradient(90deg,#c5b18d,#fff3d4 8%,#f2e6c9)}
+.collection-card{display:grid;gap:3px;padding:5px;border:1px solid #927f6063;border-radius:5px;background:#68573b13;
+  font-size:.75rem;line-height:1.2;align-content:start;overflow-wrap:anywhere;animation:collection-page-in .16s ease-out}
+.collection-card img{max-width:115px;justify-self:center;background:#715d422c}
+.collection-card small{color:#5e5041;font-size:.67rem}
+.collection-badge{color:#623b05;font-size:.65rem;font-weight:850}
+.collection-empty-sleeve{border-style:dashed;min-height:40px}
+.collection-pager{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:11px}
+.collection-pager button:disabled{opacity:.46}
+#collectionPageNumber{font-size:.8rem;color:#d4d5e0;text-align:center}
+@keyframes collection-page-in{from{opacity:.55}to{opacity:1}}
 .art-picker{font-size:.84rem;color:#d3d1db;line-height:1.45}
 #error{position:fixed;bottom:0;left:0;right:0;z-index:20;padding:13px;background:#592e33}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -182,6 +200,15 @@ kbd{display:none}
 .book{width:min(80vw,95vh)}
 .review-card img,.review-empty{max-width:68px}
 .reviews{grid-template-columns:repeat(auto-fit,minmax(84px,1fr))}
+.collection-content{padding:12px}
+.collection-spread{grid-template-columns:1fr;gap:5px;padding:6px;
+  background:linear-gradient(180deg,#864739 0%,#6e3a35 47%,#3c252a 50%,#793c32 53%,#98533f 100%)}
+.collection-leaf{gap:5px;padding:5px;background:linear-gradient(#f2e6c9,#fff3d4 92%,#c5b18d)}
+.collection-leaf+ .collection-leaf{background:linear-gradient(#c5b18d,#fff3d4 8%,#f2e6c9)}
+.collection-card{padding:4px;font-size:.72rem}
+.collection-card img{max-width:72px}
+.collection-card small,.collection-badge{font-size:.64rem}
+.collection-pager .utility{padding:7px 9px;font-size:.78rem}
 }
 @media(max-height:530px) and (min-width:651px){
 .topbar{padding-top:9px}
